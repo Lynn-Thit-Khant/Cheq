@@ -19,14 +19,11 @@ interface ShiftConflictModalProps {
   conflictingShift: Shift | null
   conflictingShifts?: Shift[]
   pendingShift: ShiftFormValues | null
-  clusterShifts?: ShiftFormValues[]
-  clusterBatchIndices?: number[]
-  isIntraBatch?: boolean
   timeFormat?: "12h" | "24h"
   defaultHourlyRate?: number
   defaultBreakDuration?: number
   isSaving?: boolean
-  onPrimaryAction: (selectedIndex?: number) => void | Promise<void>
+  onPrimaryAction: () => void | Promise<void>
   onSecondaryAction: () => void | Promise<void>
 }
 
@@ -37,9 +34,6 @@ export function ShiftConflictModal({
   conflictingShift,
   conflictingShifts = [],
   pendingShift,
-  clusterShifts,
-  clusterBatchIndices = [],
-  isIntraBatch = false,
   timeFormat = "12h",
   defaultHourlyRate = 0,
   defaultBreakDuration = 0,
@@ -52,20 +46,7 @@ export function ShiftConflictModal({
   // Build the list of shifts to display in the single card
   let displayList: Shift[] = []
 
-  if (clusterShifts && clusterShifts.length > 0) {
-    displayList = clusterShifts.map((s, i) => ({
-      id: `cluster-${clusterBatchIndices[i] ?? i}`,
-      user_id: "",
-      workplace_name: s.workplace_name || "",
-      shift_date: s.shift_date || "",
-      start_time: s.start_time || "",
-      end_time: s.end_time || "",
-      hourly_rate: s.hourly_rate ?? defaultHourlyRate,
-      break_duration: s.break_duration ?? defaultBreakDuration,
-      created_at: "",
-      updated_at: "",
-    }))
-  } else if (conflictingShift && pendingShift) {
+  if (conflictingShift && pendingShift) {
     const existingList = conflictingShifts.length > 0 ? conflictingShifts : [conflictingShift]
     const incomingAsShift: Shift = {
       id: "incoming-pending",
@@ -100,7 +81,7 @@ export function ShiftConflictModal({
 
   const handlePrimaryClick = async () => {
     setActiveAction("primary")
-    await onPrimaryAction(selectedShiftIndex)
+    await onPrimaryAction()
   }
 
   const handleSecondaryClick = async () => {
@@ -108,54 +89,36 @@ export function ShiftConflictModal({
     await onSecondaryAction()
   }
 
-  const isMultiShift = displayList.length > 2
   const firstShift = displayList[0]
   const startDisplay = firstShift ? formatDisplayTime(firstShift.start_time, timeFormat) : ""
   const endDisplay = firstShift ? formatDisplayTime(firstShift.end_time, timeFormat) : ""
 
-  // Configure copy and labels according to conflict type, cluster count, and intra-batch status
+  // Configure copy and labels according to conflict type
   let title = "Duplicate Shift Detected"
-  let subtitle = isIntraBatch
-    ? "Duplicate entries found in your pasted text for this day."
-    : "This shift overlaps with a shift already saved in your calendar."
-  let primaryLabel = isMultiShift ? "Keep Selected" : "Replace"
-  let primaryLoadingLabel = isMultiShift ? "Saving" : "Replacing"
-  let secondaryLabel = "Edit"
+  let subtitle = "This shift overlaps with a shift already saved in your calendar."
+  const primaryLabel = "Replace"
+  const primaryLoadingLabel = "Replacing"
+  const secondaryLabel = "Edit"
 
-  if (isMultiShift) {
-    title = "Multiple Shifts Overlap"
-    subtitle = isIntraBatch
-      ? `${displayList.length} overlapping shifts found on this date in your pasted text.`
-      : "This shift overlaps with multiple shifts in your schedule."
-  } else if (conflictType === "intra_batch_clone") {
+  if (conflictType === "exact_duplicate") {
     title = "Duplicate Shift Detected"
-    subtitle = isIntraBatch
-      ? "Duplicate entries found in your pasted text for this day."
-      : "An identical shift is already in your schedule."
+    subtitle = "An identical shift is already in your schedule."
   } else if (conflictType === "pay_break_update") {
     title = "Shift Already Exists"
-    subtitle = isIntraBatch
-      ? "Matching hours with different pay rates found in your pasted text."
-      : "A shift for these hours already exists with a different rate or break."
+    subtitle = "A shift for these hours already exists with a different rate or break."
   } else if (conflictType === "double_booking") {
     title = "Time Slot Already Taken"
-    subtitle = isIntraBatch
-      ? "Conflicting workplaces scheduled for the same time slot in your pasted text."
-      : firstShift
+    subtitle = firstShift
       ? `You already have a shift at ${firstShift.workplace_name} for these hours.`
       : "You already have a shift for these hours."
   } else if (conflictType === "time_overlap") {
     title = "Time Overlap Detected"
-    subtitle = isIntraBatch
-      ? "Overlapping shifts found on this date in your pasted text."
-      : firstShift
+    subtitle = firstShift
       ? `This shift overlaps with your ${firstShift.workplace_name} shift (${startDisplay} – ${endDisplay}).`
       : "This shift overlaps with a shift already saved in your calendar."
   } else if (conflictType === "multi_overlap") {
     title = "Multiple Shifts Overlap"
-    subtitle = isIntraBatch
-      ? "Overlapping shifts found on this date in your pasted text."
-      : "This shift overlaps with multiple shifts in your schedule."
+    subtitle = "This shift overlaps with multiple shifts in your schedule."
   }
 
   return (
@@ -231,11 +194,6 @@ export function ShiftConflictModal({
                           <span className="text-[15px] font-medium text-foreground truncate">
                             {shift.workplace_name}
                           </span>
-                          {isIntraBatch && (
-                            <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-muted/80 border border-border/60 text-[11px] font-medium text-muted-foreground shrink-0 leading-none">
-                              {`Shift ${idx + 1}`}
-                            </span>
-                          )}
                         </div>
                         <span className="text-[13px] text-muted-foreground truncate">
                           {sDisplay} – {eDisplay}

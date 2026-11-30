@@ -6,7 +6,7 @@ import { NextResponse, type NextRequest } from 'next/server'
  * These are transient flows (email confirm, password reset) that require an
  * active session but live under the /auth path prefix.
  */
-const AUTH_PASSTHROUGH_ROUTES = ['/auth/confirm', '/auth/error', '/auth/update-password', '/auth/forgot-password', '/auth/mfa', '/auth/verify-otp']
+const AUTH_PASSTHROUGH_ROUTES = ['/auth/confirm', '/auth/error', '/auth/update-password', '/auth/forgot-password', '/auth/verify-otp']
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -52,7 +52,9 @@ export async function updateSession(request: NextRequest) {
   if (
     !user &&
     !pathname.startsWith('/login') &&
-    !pathname.startsWith('/auth')
+    !pathname.startsWith('/auth') &&
+    pathname !== '/manifest.webmanifest' &&
+    pathname !== '/offline'
   ) {
     // no user, potentially respond by redirecting the user to the login page
     const url = request.nextUrl.clone()

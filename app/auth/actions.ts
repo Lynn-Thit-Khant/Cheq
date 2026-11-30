@@ -365,9 +365,8 @@ export async function updateProfileEmail(formData: FormData) {
           return cookieStore.getAll()
         },
         setAll() {
-          // Intentionally do not set cookies here to prevent Next.js route refresh
-          // which causes layout.tsx to incorrectly redirect to /auth/mfa 
-          // due to the temporary AAL1 downgrade during updateUser.
+          // Intentionally do not set cookies here to prevent an immediate Next.js route refresh
+          // while the update confirmation modal is still open.
         },
       },
     }
@@ -448,9 +447,8 @@ export async function updateProfilePassword(formData: FormData) {
           return cookieStore.getAll()
         },
         setAll() {
-          // Intentionally do not set cookies here to prevent Next.js route refresh
-          // which causes layout.tsx to incorrectly redirect to /auth/mfa 
-          // due to the temporary AAL1 downgrade during updateUser.
+          // Intentionally do not set cookies here to prevent an immediate Next.js route refresh
+          // while the update confirmation modal is still open.
         },
       },
     }

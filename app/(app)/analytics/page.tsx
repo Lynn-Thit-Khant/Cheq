@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import { useTheme } from "next-themes"
 import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Download, TrendingUp } from "lucide-react"
 import { motion, AnimatePresence } from "motion/react"
 import { Bar, BarChart, CartesianGrid, LabelList, XAxis, Cell } from "recharts"
@@ -346,12 +345,6 @@ function getYearViewData(shifts: Shift[], sixYearOffset: number) {
 
 export function AnalyticsEarningsChart() {
   const { user } = useUser()
-  const { resolvedTheme } = useTheme()
-  const [mounted, setMounted] = React.useState(false)
-
-  React.useEffect(() => {
-    setMounted(true)
-  }, [])
 
   const [timeframe, setTimeframe] = React.useState<Timeframe>("month")
   const [offset, setOffset] = React.useState(0)
@@ -738,8 +731,7 @@ export function AnalyticsEarningsChart() {
                 shape={(props: any) => {
                   const { x, y, width, height, index } = props
                   const isActive = index === effectiveIndex
-                  const isDark = mounted && resolvedTheme === "dark"
-                  const opacity = isActive ? (isDark ? 0.9 : 0.8) : 0.5
+                  const opacity = isActive ? 0.9 : 0.5
                   return (
                     <motion.rect
                       key={`bar-${index}`}
@@ -747,7 +739,7 @@ export function AnalyticsEarningsChart() {
                       width={width}
                       rx={8}
                       ry={8}
-                      className="fill-[var(--chart-5)] dark:fill-[var(--chart-1)] cursor-pointer"
+                      className="fill-[var(--chart-1)] cursor-pointer"
                       initial={false}
                       animate={{
                         y,

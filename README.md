@@ -27,7 +27,6 @@ A mobile-first web application for part-time workers to log shifts, track income
 
 ### 5. Authentication and Security
 - Supabase PKCE authentication with SSR cookies and session synchronization.
-- Multi-Factor Authentication (MFA) via TOTP with AAL2 session verification.
 - Row Level Security (RLS) on all Postgres tables, revoked anonymous privileges, and security headers (HSTS, CSP, X-Frame-Options).
 
 ---
@@ -50,11 +49,11 @@ A mobile-first web application for part-time workers to log shifts, track income
 ```
 cheq/
 ├── app/
-│   ├── (app)/                   # Protected application routes (Auth + MFA gate)
+│   ├── (app)/                   # Protected application routes (Auth gate)
 │   │   ├── home/                # Shift dashboard, calendar, and AI extraction actions
 │   │   ├── analytics/           # Earnings metrics, workplace charts, and PDF export
 │   │   └── settings/            # Account, Preferences (12h/24h, default rates), Templates
-│   └── auth/                    # Public authentication routes (Login, Sign-up, MFA, OTP, Passwords)
+│   └── auth/                    # Public authentication routes (Login, Sign-up, OTP, Passwords)
 ├── components/
 │   ├── motion/                  # Framer Motion primitives (CenterMorphModal, Dock, OTPInput, WheelPicker)
 │   ├── ui/                      # Base UI components (Field, Calendar, Button, Chart, Input)

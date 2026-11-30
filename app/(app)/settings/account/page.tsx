@@ -4,10 +4,9 @@ import { useEffect, useState, useRef, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { BackButton } from "@/components/back-button"
 import { useUser } from "@/components/user-provider"
-import { Pencil, Copy, ChevronRight, KeyRound, Lock, Trash2 } from "lucide-react"
+import { Pencil, Copy, KeyRound, Lock } from "lucide-react"
 import { SettingsCard } from "@/components/settings-card"
 import { PopoverBackdrop } from "@/components/popover-backdrop"
-import { SettingsRow } from "@/components/settings-row"
 import Link from "next/link"
 import { cn } from "@/lib/utils"
 import {
@@ -30,8 +29,6 @@ import {
   CenterMorphModalClose,
 } from "@/components/motion/center-morph-modal"
 import { createClient } from "@/lib/client"
-import { MFAEnrollModal } from "@/components/auth/mfa-enroll-modal"
-import { MFARemoveModal } from "@/components/auth/mfa-remove-modal"
 
 export default function AccountPage() {
   const { user } = useUser()
@@ -44,15 +41,10 @@ export default function AccountPage() {
   const [emailModalOpen, setEmailModalOpen] = useState(false)
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [passwordModalOpen, setPasswordModalOpen] = useState(false)
-  const [mfaPopoverOpen, setMfaPopoverOpen] = useState(false)
-  const [mfaModalOpen, setMfaModalOpen] = useState(false)
-  const [mfaRemoveModalOpen, setMfaRemoveModalOpen] = useState(false)
-  const [mfaEnabled, setMfaEnabled] = useState(false)
-  const [enrolledFactorId, setEnrolledFactorId] = useState<string | null>(null)
   
   const justSavedRef = useRef(false)
   
-  const anyOpen = nameOpen || emailOpen || passwordOpen || mfaPopoverOpen;
+  const anyOpen = nameOpen || emailOpen || passwordOpen;
   const [backdropActive, setBackdropActive] = useState(false);
 
   useEffect(() => {
@@ -66,22 +58,7 @@ export default function AccountPage() {
     }
   }, [anyOpen]);
   
-  // Inline MFA states for password update
-  
   const supabase = useMemo(() => createClient(), [])
-
-  useEffect(() => {
-    ;(async () => {
-      const { data, error } = await supabase.auth.mfa.listFactors()
-      if (!error && data?.totp?.length > 0) {
-        const verifiedFactor = data.totp.find(f => f.status === 'verified')
-        if (verifiedFactor) {
-          setMfaEnabled(true)
-          setEnrolledFactorId(verifiedFactor.id)
-        }
-      }
-    })()
-  }, [supabase])
   
   const [newName, setNewName] = useState(userName)
   const [newEmail, setNewEmail] = useState(userEmail)
@@ -230,7 +207,6 @@ export default function AccountPage() {
         setNameOpen(false); 
         setEmailOpen(false); 
         setPasswordOpen(false); 
-        setMfaPopoverOpen(false); 
       }}
     />
 
@@ -310,9 +286,7 @@ export default function AccountPage() {
                 </div>
               </MorphPopoverContent>
             </MorphPopover>
-      </SettingsCard>
 
-      <SettingsCard className="gap-4 mt-4">
             <MorphPopover open={passwordOpen} onOpenChange={setPasswordOpen}>
               <MorphPopoverTrigger>
                 <button type="button" className={`flex w-full items-center justify-between h-14 px-6 gap-3 group relative transition-[transform,box-shadow] duration-300 cursor-pointer rounded-[28px] outline-none ${passwordOpen ? 'z-[60] bg-card shadow-2xl scale-[1.02] ring-1 ring-border/50' : 'z-10 hover:bg-black/5 dark:hover:bg-white/5 active:bg-black/10 dark:active:bg-white/10'}`}>
@@ -349,54 +323,6 @@ export default function AccountPage() {
                 </div>
               </MorphPopoverContent>
             </MorphPopover>
-            <MorphPopover open={mfaPopoverOpen} onOpenChange={setMfaPopoverOpen}>
-              <MorphPopoverTrigger>
-                <button 
-                  type="button" 
-                  className={`flex w-full items-center justify-between h-14 px-6 gap-3 group relative transition-[transform,box-shadow] duration-300 cursor-pointer rounded-[28px] outline-none ${mfaPopoverOpen ? 'z-[60] bg-card shadow-2xl scale-[1.02] ring-1 ring-border/50' : 'z-10 hover:bg-black/5 dark:hover:bg-white/5 active:bg-black/10 dark:active:bg-white/10'}`}
-                >
-                  <span className="text-[15px] leading-6 text-muted-foreground shrink-0">Multi-factor authentication</span>
-                  {mfaEnabled ? (
-                    <span className="text-[13px] text-green-500 font-medium">Enabled</span>
-                  ) : (
-                    <span className="text-[13px] text-muted-foreground/60">Not setup</span>
-                  )}
-                </button>
-              </MorphPopoverTrigger>
-              <MorphPopoverContent align="end" sideOffset={0} radius={999} unstyled className="w-auto p-4 -mr-4">
-                <div className="rounded-full bg-card/90 backdrop-blur-xl border border-border/50 overflow-hidden flex flex-col">
-                  <Button
-                    variant="ghost"
-                    size="lg"
-                    onClick={() => {
-                      setMfaPopoverOpen(false)
-                      if (!mfaEnabled) {
-                        setMfaModalOpen(true)
-                      } else {
-                        setMfaRemoveModalOpen(true)
-                      }
-                    }}
-                    className={cn(
-                      "w-full justify-start font-medium h-12 text-[15px]",
-                      mfaEnabled 
-                        ? "text-destructive hover:text-destructive hover:bg-destructive/10"
-                        : "text-foreground"
-                    )}
-                  >
-                    {mfaEnabled ? (
-                      <Trash2 className="h-4 w-4" strokeWidth={1.5} />
-                    ) : (
-                      <Pencil className="h-4 w-4" strokeWidth={1.5} />
-                    )}
-                    {mfaEnabled ? "Remove MFA" : "Setup MFA"}
-                  </Button>
-                </div>
-              </MorphPopoverContent>
-            </MorphPopover>
-            <SettingsRow interactive={true}>
-              <span className="text-[15px] leading-6 text-muted-foreground shrink-0">Passkeys (Biometrics)</span>
-              <span className="text-[13px] text-muted-foreground/60">Coming soon</span>
-            </SettingsRow>
       </SettingsCard>
       </div>
     </div>
@@ -692,45 +618,6 @@ export default function AccountPage() {
         )}
       </CenterMorphModalContent>
     </CenterMorphModal>
-
-    <MFAEnrollModal 
-      open={mfaModalOpen} 
-      onOpenChange={(open) => {
-        setMfaModalOpen(open)
-        if (!open) {
-          if (justSavedRef.current) {
-            justSavedRef.current = false
-          } else {
-            setMfaPopoverOpen(true)
-          }
-        }
-      }} 
-      onEnrolled={(id: string) => {
-        justSavedRef.current = true
-        setMfaEnabled(true)
-        setEnrolledFactorId(id)
-      }} 
-    />
-
-    <MFARemoveModal
-      open={mfaRemoveModalOpen}
-      onOpenChange={(open) => {
-        setMfaRemoveModalOpen(open)
-        if (!open) {
-          if (justSavedRef.current) {
-            justSavedRef.current = false
-          } else {
-            setMfaPopoverOpen(true)
-          }
-        }
-      }}
-      factorId={enrolledFactorId}
-      onRemoved={() => {
-        justSavedRef.current = true
-        setMfaEnabled(false)
-        setEnrolledFactorId(null)
-      }}
-    />
     </>
   )
 }

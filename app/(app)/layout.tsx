@@ -19,15 +19,10 @@ export default async function AppLayout({
     redirect('/auth/login')
   }
 
-  const { data: aalData, error: aalError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
-  if (!aalError && aalData?.nextLevel === 'aal2' && aalData?.nextLevel !== aalData?.currentLevel) {
-    redirect('/auth/mfa')
-  }
-
   return (
     <UserProvider user={user}>
       <div className="relative h-[100dvh] flex flex-col overflow-hidden bg-background text-foreground">
-        <main className="flex-1 overflow-y-auto flex flex-col overscroll-y-contain">
+        <main className="flex-1 overflow-y-auto flex flex-col overscroll-y-contain pt-[env(safe-area-inset-top)]">
           {children}
           <div className="h-28 shrink-0 pointer-events-none" aria-hidden="true" />
         </main>

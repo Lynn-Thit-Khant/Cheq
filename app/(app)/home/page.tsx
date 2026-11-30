@@ -2,14 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { motion, AnimatePresence } from "motion/react"
-import { List, Calendar as CalendarIcon, ChevronLeft, ChevronRight, ChevronDown, Clock, Check, Trash2, MapPin, Tag, Coffee, Building2, Sparkles, LayoutTemplate, Keyboard, FileText, Image } from "lucide-react"
+import { List, Calendar as CalendarIcon, ChevronLeft, ChevronRight, ChevronDown, Clock, Check, Trash2, MapPin, Tag, Coffee, Building2, LayoutTemplate, Keyboard } from "lucide-react"
 import { ConfirmModal } from "@/components/confirm-modal"
-import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs"
+import { Dock, DockItem } from "@/components/motion/dock"
 import { AnimatedNumber } from "@/components/motion/animated-number"
 import {
   CenterMorphModal,
   CenterMorphModalContent,
-  CenterMorphModalClose,
 } from "@/components/motion/center-morph-modal"
 import { Button } from "@/components/motion/button/base"
 import { SettingsCard } from "@/components/settings-card"
@@ -17,18 +16,14 @@ import { SettingsRow } from "@/components/settings-row"
 import { ShiftForm } from "@/components/shift-form"
 import { TemplateForm } from "@/components/template-form"
 import { Calendar } from "@/components/ui/calendar"
-import { Textarea } from "@/components/ui/textarea"
-import { Field } from "@/components/ui/field"
 import { WheelPicker } from "@/components/motion/wheel-picker"
 import { useRouter } from "next/navigation"
 import type { Shift, ShiftFormValues, ShiftTemplate, TemplateFormValues } from "@/lib/schemas/shift-form-schema"
 import { Loader } from "@/components/motion/loader"
 import { getUserPreferences, type UserPreferences } from "@/app/(app)/settings/defaults/actions"
 import { getTemplates, createTemplate } from "@/app/(app)/settings/templates/actions"
-import { getShifts, createShift, updateShift, deleteShift, bulkCreateShifts } from "@/app/(app)/home/actions"
-import { extractShiftsFromText, type ExtractedShift } from "./ai-actions"
-import { ExtractedShiftAccordion, type ExtractedShiftErrors } from "@/components/extracted-shift-accordion"
-import { detectShiftConflict, getShiftTimeInterval, type ShiftConflictType } from "@/lib/shift-conflict-utils"
+import { getShifts, createShift, updateShift, deleteShift } from "@/app/(app)/home/actions"
+import { detectShiftConflict, type ShiftConflictType } from "@/lib/shift-conflict-utils"
 import { ShiftConflictModal } from "@/components/shift-conflict-modal"
 import { cn } from "@/lib/utils"
 import {
@@ -185,20 +180,17 @@ function shiftToShiftFormValues(shift: Shift): ShiftFormValues {
 
 export default function HomePage() {
   const router = useRouter()
-  const [viewMode, setViewMode] = useState<string>("list")
+  const [viewMode, setViewMode] = useState<"list" | "calendar">("list")
+  const [viewModeScrubIndex, setViewModeScrubIndex] = useState<number | null>(null)
   const [currentDate, setCurrentDate] = useState<Date>(() => new Date())
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<Date | undefined>(() => new Date())
   const [monthYearPickerOpen, setMonthYearPickerOpen] = useState(false)
   const [shifts, setShifts] = useState<Shift[]>([])
   const [templates, setTemplates] = useState<ShiftTemplate[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const [modalMode, setModalMode] = useState<"select-method" | "select-smart-add" | "smart-add-paste" | "smart-add-review" | "select-template" | "confirm-template" | "create-template" | "create-from-template" | "create" | "view" | "edit" | null>(null)
+  const [modalMode, setModalMode] = useState<"select-method" | "select-template" | "create-template" | "create-from-template" | "create" | "view" | "edit" | null>(null)
   const [selectedShift, setSelectedShift] = useState<Shift | null>(null)
   const [selectedTemplate, setSelectedTemplate] = useState<ShiftTemplate | null>(null)
-  const [pastedText, setPastedText] = useState("")
-  const [extractedShifts, setExtractedShifts] = useState<ExtractedShift[]>([])
-  const [extractedShiftErrors, setExtractedShiftErrors] = useState<Record<number, ExtractedShiftErrors>>({})
-  const [isExtracting, setIsExtracting] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [isSavingTemplate, setIsSavingTemplate] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -211,20 +203,8 @@ export default function HomePage() {
   const [conflictType, setConflictType] = useState<ShiftConflictType | null>(null)
   const [conflictingShift, setConflictingShift] = useState<Shift | null>(null)
   const [conflictingShifts, setConflictingShifts] = useState<Shift[]>([])
-  const [isConflictIntraBatch, setIsConflictIntraBatch] = useState(false)
   const [pendingShift, setPendingShift] = useState<ShiftFormValues | null>(null)
   const [editConflictTargetShiftId, setEditConflictTargetShiftId] = useState<string | null>(null)
-  const [focusedAccordionIndex, setFocusedAccordionIndex] = useState<number | null>(null)
-
-  // Dynamic cascade batch processing state
-  const [batchNormalizedShifts, setBatchNormalizedShifts] = useState<ShiftFormValues[]>([])
-  const [batchCurrentProcessingIndex, setBatchCurrentProcessingIndex] = useState<number | null>(null)
-  const [batchAcceptedIndices, setBatchAcceptedIndices] = useState<Set<number>>(new Set())
-  const [batchSimulatedPool, setBatchSimulatedPool] = useState<Shift[]>([])
-  const [batchDbShiftIdsToDelete, setBatchDbShiftIdsToDelete] = useState<string[]>([])
-  const [batchDbShiftsToUpdate, setBatchDbShiftsToUpdate] = useState<Array<{ id: string; data: ShiftFormValues }>>([])
-  const [batchClusterShifts, setBatchClusterShifts] = useState<ShiftFormValues[]>([])
-  const [batchClusterIndices, setBatchClusterIndices] = useState<number[]>([])
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isLongPressRef = useRef(false)
 
@@ -283,351 +263,11 @@ export default function HomePage() {
   const closeModal = () => {
     setModalMode(null)
     setSelectedShift(null)
-    setPastedText("")
-    setExtractedShifts([])
-    setExtractedShiftErrors({})
-  }
-
-  const handleExtractShifts = async () => {
-    if (!pastedText || !pastedText.trim()) return
-    setIsExtracting(true)
-    setExtractedShiftErrors({})
-    try {
-      const results = await extractShiftsFromText(pastedText, {
-        default_hourly_rate: preferences.default_hourly_rate || 20,
-        default_break_duration: preferences.default_break_duration || 0,
-      })
-      if (results.length > 0) {
-        setExtractedShifts(results)
-        setModalMode("smart-add-review")
-      }
-    } catch (err) {
-      console.error("Failed to extract shifts:", err)
-    } finally {
-      setIsExtracting(false)
-    }
-  }
-
-  const handleUpdateExtractedShift = (index: number, updated: ExtractedShift) => {
-    setExtractedShifts((prev) => {
-      const next = [...prev]
-      next[index] = updated
-      return next
-    })
-    // Clear errors for this shift index when edited
-    setExtractedShiftErrors((prev) => {
-      if (!prev[index]) return prev
-      const copy = { ...prev }
-      delete copy[index]
-      return copy
-    })
-  }
-
-  const handleDeleteExtractedShift = (index: number) => {
-    setExtractedShifts((prev) => {
-      const next = prev.filter((_, i) => i !== index)
-      if (next.length === 0) {
-        setModalMode("smart-add-paste")
-      }
-      return next
-    })
-    setExtractedShiftErrors((prev) => {
-      if (!prev[index]) return prev
-      const copy = { ...prev }
-      delete copy[index]
-      return copy
-    })
   }
 
   // Helper to verify if an ID is a valid database UUID
   const isValidDbUuid = (id: string | null | undefined): id is string => {
-    return typeof id === "string" && id.length >= 20 && !id.startsWith("temp-")
-  }
-
-  // Dynamic cascade batch validation: processes from fromIndex against active simulation pool
-  const continueBatchValidation = async (
-    fromIndex: number,
-    currentNormalized: ShiftFormValues[],
-    currentAcceptedIndices: Set<number>,
-    currentSimulatedPool: Shift[],
-    currentDbDeletions: string[],
-    currentDbUpdates: Array<{ id: string; data: ShiftFormValues }>
-  ) => {
-    let i = fromIndex
-    while (i < currentNormalized.length) {
-      const current = currentNormalized[i]
-      const conflictResult = detectShiftConflict(current, currentSimulatedPool)
-
-      // Check if there are multiple intra-batch shifts on the same date that mutually collide
-      const sameDateIndices: number[] = [i]
-      for (let j = i + 1; j < currentNormalized.length; j++) {
-        if (currentNormalized[j].shift_date === current.shift_date) {
-          const jInterval = getShiftTimeInterval(
-            currentNormalized[j].shift_date,
-            currentNormalized[j].start_time,
-            currentNormalized[j].end_time
-          )
-          const hasOverlapWithCluster = sameDateIndices.some((k) => {
-            const kInterval = getShiftTimeInterval(
-              currentNormalized[k].shift_date,
-              currentNormalized[k].start_time,
-              currentNormalized[k].end_time
-            )
-            return (
-              Math.max(jInterval.startEpoch, kInterval.startEpoch) <
-              Math.min(jInterval.endEpoch, kInterval.endEpoch)
-            )
-          })
-          if (hasOverlapWithCluster) {
-            sameDateIndices.push(j)
-          }
-        }
-      }
-
-      // If this date has multiple mutually overlapping shifts in the batch:
-      if (sameDateIndices.length > 1) {
-        const clusterShiftsList = sameDateIndices.map((idx) => currentNormalized[idx])
-
-        setBatchNormalizedShifts(currentNormalized)
-        setBatchCurrentProcessingIndex(i)
-        setBatchAcceptedIndices(currentAcceptedIndices)
-        setBatchSimulatedPool(currentSimulatedPool)
-        setBatchDbShiftIdsToDelete(currentDbDeletions)
-        setBatchDbShiftsToUpdate(currentDbUpdates)
-        setBatchClusterShifts(clusterShiftsList)
-        setBatchClusterIndices(sameDateIndices)
-
-        setPendingShift(current)
-        setConflictingShift({
-          id: `temp-${sameDateIndices[0]}`,
-          user_id: "",
-          workplace_name: clusterShiftsList[0].workplace_name,
-          shift_date: clusterShiftsList[0].shift_date,
-          start_time: clusterShiftsList[0].start_time,
-          end_time: clusterShiftsList[0].end_time,
-          hourly_rate: clusterShiftsList[0].hourly_rate ?? 0,
-          break_duration: clusterShiftsList[0].break_duration ?? 0,
-          created_at: "",
-          updated_at: "",
-        })
-        setConflictingShifts(
-          conflictResult.conflictingShifts.length > 0
-            ? conflictResult.conflictingShifts
-            : [conflictResult.conflictingShift || ({} as Shift)]
-        )
-        setConflictType(clusterShiftsList.length > 2 ? "multi_overlap" : (conflictResult.conflictType || "time_overlap"))
-        setIsConflictIntraBatch(true)
-        setConflictModalOpen(true)
-        setIsSaving(false)
-        return
-      }
-
-      // Single shift collision against simulatedPool or DB
-      if (conflictResult.hasConflict && conflictResult.conflictingShift && conflictResult.conflictType) {
-        setBatchNormalizedShifts(currentNormalized)
-        setBatchCurrentProcessingIndex(i)
-        setBatchAcceptedIndices(currentAcceptedIndices)
-        setBatchSimulatedPool(currentSimulatedPool)
-        setBatchDbShiftIdsToDelete(currentDbDeletions)
-        setBatchDbShiftsToUpdate(currentDbUpdates)
-        setBatchClusterShifts([])
-        setBatchClusterIndices([])
-
-        setPendingShift(current)
-        setConflictingShift(conflictResult.conflictingShift)
-        setConflictingShifts(
-          conflictResult.conflictingShifts.length > 0
-            ? conflictResult.conflictingShifts
-            : [conflictResult.conflictingShift]
-        )
-        setConflictType(conflictResult.conflictType)
-        setIsConflictIntraBatch(conflictResult.isIntraBatch)
-        setConflictModalOpen(true)
-        setIsSaving(false)
-        return
-      }
-
-      // No conflict: accept this shift into active simulation pool
-      currentAcceptedIndices.add(i)
-      currentSimulatedPool.push({
-        id: `temp-${i}`,
-        user_id: "",
-        workplace_name: current.workplace_name,
-        shift_date: current.shift_date,
-        start_time: current.start_time,
-        end_time: current.end_time,
-        hourly_rate: current.hourly_rate ?? 0,
-        break_duration: current.break_duration ?? 0,
-        created_at: "",
-        updated_at: "",
-      })
-      i++
-    }
-
-    // All shifts processed with zero remaining conflicts -> Atomic Batch Commit!
-    setIsSaving(true)
-    try {
-      const shiftsToCreate: ShiftFormValues[] = Array.from(currentAcceptedIndices).map(
-        (idx) => ({
-          workplace_name: currentNormalized[idx].workplace_name.trim(),
-          shift_date: currentNormalized[idx].shift_date,
-          start_time: currentNormalized[idx].start_time,
-          end_time: currentNormalized[idx].end_time,
-          hourly_rate: currentNormalized[idx].hourly_rate ?? preferences.default_hourly_rate ?? 0,
-          break_duration: currentNormalized[idx].break_duration ?? preferences.default_break_duration ?? 0,
-        })
-      )
-
-      // Deduplicate shiftsToCreate via composite key (E8)
-      const deduplicated: ShiftFormValues[] = []
-      const seenKeys = new Set<string>()
-      for (const s of shiftsToCreate) {
-        const key = `${s.shift_date}_${s.start_time}_${s.end_time}_${s.workplace_name.trim().toLowerCase()}`
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key)
-          deduplicated.push(s)
-        }
-      }
-
-      // Execute deletions
-      if (currentDbDeletions.length > 0) {
-        await Promise.all(currentDbDeletions.map((id) => deleteShift(id)))
-      }
-
-      // Execute updates
-      let updatedShiftsList: Shift[] = []
-      if (currentDbUpdates.length > 0) {
-        updatedShiftsList = await Promise.all(
-          currentDbUpdates.map((u) => updateShift(u.id, u.data))
-        )
-      }
-
-      // Execute creations
-      let createdShiftsList: Shift[] = []
-      if (deduplicated.length > 0) {
-        createdShiftsList = await bulkCreateShifts(deduplicated)
-      }
-
-      // Update local shifts state atomically
-      setShifts((prev) => {
-        let next = prev.filter((s) => !currentDbDeletions.includes(s.id))
-        for (const updated of updatedShiftsList) {
-          next = next.map((s) => (s.id === updated.id ? updated : s))
-        }
-        return [...createdShiftsList, ...next]
-      })
-
-      // Clean up and close modal
-      setConflictModalOpen(false)
-      setBatchNormalizedShifts([])
-      setBatchCurrentProcessingIndex(null)
-      setBatchAcceptedIndices(new Set())
-      setBatchSimulatedPool([])
-      setBatchDbShiftIdsToDelete([])
-      setBatchDbShiftsToUpdate([])
-      setBatchClusterShifts([])
-      setBatchClusterIndices([])
-      setPendingShift(null)
-      setConflictingShift(null)
-      setConflictingShifts([])
-      setConflictType(null)
-      setIsConflictIntraBatch(false)
-      closeModal()
-    } catch (err) {
-      console.error("Failed to commit batch shifts:", err)
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
-  const handleSaveExtractedShifts = async () => {
-    if (extractedShifts.length === 0) return
-
-    // Validate all extracted shifts
-    const errorsMap: Record<number, ExtractedShiftErrors> = {}
-    let hasError = false
-
-    extractedShifts.forEach((shift, index) => {
-      const itemErrors: ExtractedShiftErrors = {}
-      if (!shift.workplace_name || !shift.workplace_name.trim()) {
-        itemErrors.workplace_name = "Workplace name is required"
-        hasError = true
-      }
-      if (!shift.shift_date || !shift.shift_date.trim()) {
-        itemErrors.shift_date = "Date is required"
-        hasError = true
-      }
-      if (!shift.start_time || !shift.start_time.trim()) {
-        itemErrors.start_time = "Start time is required"
-        hasError = true
-      }
-      if (!shift.end_time || !shift.end_time.trim()) {
-        itemErrors.end_time = "End time is required"
-        hasError = true
-      } else if (shift.start_time && shift.start_time.trim() === shift.end_time.trim()) {
-        itemErrors.end_time = "End time cannot be the same as start time"
-        hasError = true
-      }
-
-      if (shift.hourly_rate === undefined || shift.hourly_rate === null || (shift.hourly_rate as unknown) === "") {
-        itemErrors.hourly_rate = "Hourly rate is required"
-        hasError = true
-      } else if (typeof shift.hourly_rate === "number" && shift.hourly_rate <= 0) {
-        itemErrors.hourly_rate = "Hourly rate must be greater than 0"
-        hasError = true
-      }
-
-      if (shift.break_duration === undefined || shift.break_duration === null || (shift.break_duration as unknown) === "") {
-        itemErrors.break_duration = "Break time is required"
-        hasError = true
-      } else if (typeof shift.break_duration === "number" && shift.break_duration < 0) {
-        itemErrors.break_duration = "Break must be 0 or above"
-        hasError = true
-      }
-
-      if (shift.start_time && shift.end_time && shift.start_time.trim() !== shift.end_time.trim()) {
-        const [sh, sm] = shift.start_time.split(":").map(Number)
-        const [eh, em] = shift.end_time.split(":").map(Number)
-        const sTotal = sh * 60 + (sm || 0)
-        let eTotal = eh * 60 + (em || 0)
-        if (eTotal < sTotal) eTotal += 24 * 60
-        const span = eTotal - sTotal
-        if (typeof shift.break_duration === "number" && shift.break_duration >= span) {
-          itemErrors.break_duration = "Break must be shorter than shift length"
-          hasError = true
-        }
-      }
-
-      if (Object.keys(itemErrors).length > 0) {
-        errorsMap[index] = itemErrors
-      }
-    })
-
-    if (hasError) {
-      setExtractedShiftErrors(errorsMap)
-      return
-    }
-
-    setExtractedShiftErrors({})
-
-    const normalizedShifts: ShiftFormValues[] = extractedShifts.map((s) => ({
-      workplace_name: s.workplace_name.trim(),
-      shift_date: s.shift_date,
-      start_time: s.start_time,
-      end_time: s.end_time,
-      hourly_rate: s.hourly_rate ?? preferences.default_hourly_rate ?? 0,
-      break_duration: s.break_duration ?? preferences.default_break_duration ?? 0,
-    }))
-
-    // Start dynamic cascade validation from index 0
-    await continueBatchValidation(
-      0,
-      normalizedShifts,
-      new Set(),
-      [...shifts],
-      [],
-      []
-    )
+    return typeof id === "string" && id.length >= 20
   }
 
   const handleCreate = async (data: ShiftFormValues) => {
@@ -635,7 +275,6 @@ export default function HomePage() {
     const conflictResult = detectShiftConflict(data, shifts)
 
     if (conflictResult.hasConflict && conflictResult.conflictingShift && conflictResult.conflictType) {
-      setBatchCurrentProcessingIndex(null)
       setEditConflictTargetShiftId(null)
       setPendingShift(data)
       setConflictingShift(conflictResult.conflictingShift)
@@ -645,7 +284,6 @@ export default function HomePage() {
           : [conflictResult.conflictingShift]
       )
       setConflictType(conflictResult.conflictType)
-      setIsConflictIntraBatch(conflictResult.isIntraBatch)
       setConflictModalOpen(true)
       return
     }
@@ -662,7 +300,7 @@ export default function HomePage() {
     }
   }
 
-  const handleConflictPrimaryAction = async (selectedIndex?: number) => {
+  const handleConflictPrimaryAction = async () => {
     if (!pendingShift) return
     setIsSaving(true)
 
@@ -677,21 +315,22 @@ export default function HomePage() {
       }
 
       try {
-        // Delete the conflicting shift and update the target shift
-        if (isValidDbUuid(conflictingShift.id)) {
-          await deleteShift(conflictingShift.id)
+        // Delete the conflicting shift(s) and update the target shift
+        const targets = conflictingShifts.length > 0 ? conflictingShifts : [conflictingShift]
+        const targetIds = targets.map((s) => s.id).filter(isValidDbUuid)
+        if (targetIds.length > 0) {
+          await Promise.all(targetIds.map((id) => deleteShift(id)))
         }
         const updated = await updateShift(editConflictTargetShiftId, pendingShift)
         setShifts((prev) => [
           updated,
-          ...prev.filter((s) => s.id !== conflictingShift.id && s.id !== editConflictTargetShiftId),
+          ...prev.filter((s) => !targetIds.includes(s.id) && s.id !== editConflictTargetShiftId),
         ])
         setConflictModalOpen(false)
         setPendingShift(null)
         setConflictingShift(null)
         setConflictingShifts([])
         setConflictType(null)
-        setIsConflictIntraBatch(false)
         setEditConflictTargetShiftId(null)
         closeModal()
       } catch (err) {
@@ -699,127 +338,6 @@ export default function HomePage() {
       } finally {
         setIsSaving(false)
       }
-      return
-    }
-
-    // ── Smart Add Date Cluster Multi-Shift Resolution ────────
-    if (batchClusterIndices.length > 0) {
-      const chosenRelIdx =
-        selectedIndex !== undefined && selectedIndex >= 0 && selectedIndex < batchClusterIndices.length
-          ? selectedIndex
-          : batchClusterIndices.length - 1
-      const chosenBatchIdx = batchClusterIndices[chosenRelIdx]
-      const chosenShift = batchNormalizedShifts[chosenBatchIdx]
-
-      const nextAcceptedIndices = new Set(batchAcceptedIndices)
-      const nextSimulatedPool = [...batchSimulatedPool]
-      const nextDbDeletions = [...batchDbShiftIdsToDelete]
-      const nextDbUpdates = [...batchDbShiftsToUpdate]
-
-      // Accept only the chosen shift from this cluster
-      nextAcceptedIndices.add(chosenBatchIdx)
-      nextSimulatedPool.push({
-        id: `temp-${chosenBatchIdx}`,
-        user_id: "",
-        workplace_name: chosenShift.workplace_name,
-        shift_date: chosenShift.shift_date,
-        start_time: chosenShift.start_time,
-        end_time: chosenShift.end_time,
-        hourly_rate: chosenShift.hourly_rate ?? 0,
-        break_duration: chosenShift.break_duration ?? 0,
-        created_at: "",
-        updated_at: "",
-      })
-
-      // Advance validation past all shifts in this cluster
-      const maxClusterIdx = Math.max(...batchClusterIndices)
-
-      setBatchClusterShifts([])
-      setBatchClusterIndices([])
-
-      await continueBatchValidation(
-        maxClusterIdx + 1,
-        batchNormalizedShifts,
-        nextAcceptedIndices,
-        nextSimulatedPool,
-        nextDbDeletions,
-        nextDbUpdates
-      )
-      return
-    }
-
-    // ── Smart Add (AI Batch) Dynamic Cascade Handler ─────────
-    if (batchCurrentProcessingIndex !== null && pendingShift && conflictingShift) {
-      const currIdx = batchCurrentProcessingIndex
-      const nextAcceptedIndices = new Set(batchAcceptedIndices)
-      let nextSimulatedPool = [...batchSimulatedPool]
-      const nextDbDeletions = [...batchDbShiftIdsToDelete]
-      const nextDbUpdates = [...batchDbShiftsToUpdate]
-
-      if (isConflictIntraBatch) {
-        // Intra-batch conflict: user chose Replace
-        // Remove the earlier conflicting shift from accepted set and simulated pool
-        if (conflictingShift.id.startsWith("temp-")) {
-          const earlierIdx = parseInt(conflictingShift.id.replace("temp-", ""), 10)
-          nextAcceptedIndices.delete(earlierIdx)
-          nextSimulatedPool = nextSimulatedPool.filter((s) => s.id !== conflictingShift.id)
-        }
-        // Accept the replacement shift
-        nextAcceptedIndices.add(currIdx)
-        nextSimulatedPool.push({
-          id: `temp-${currIdx}`,
-          user_id: "",
-          workplace_name: pendingShift.workplace_name,
-          shift_date: pendingShift.shift_date,
-          start_time: pendingShift.start_time,
-          end_time: pendingShift.end_time,
-          hourly_rate: pendingShift.hourly_rate ?? 0,
-          break_duration: pendingShift.break_duration ?? 0,
-          created_at: "",
-          updated_at: "",
-        })
-      } else {
-        // Database conflict:
-        if (conflictType === "exact_duplicate") {
-          // Exact DB duplicate on replace -> preserve existing DB shift, skip inserting duplicate
-        } else if (conflictType === "pay_break_update") {
-          if (isValidDbUuid(conflictingShift.id)) {
-            nextDbUpdates.push({ id: conflictingShift.id, data: pendingShift })
-          }
-        } else {
-          for (const cShift of conflictingShifts) {
-            if (isValidDbUuid(cShift.id) && !nextDbDeletions.includes(cShift.id)) {
-              nextDbDeletions.push(cShift.id)
-            }
-          }
-          nextAcceptedIndices.add(currIdx)
-          nextSimulatedPool = nextSimulatedPool.filter(
-            (s) => !conflictingShifts.some((cs) => cs.id === s.id)
-          )
-          nextSimulatedPool.push({
-            id: `temp-${currIdx}`,
-            user_id: "",
-            workplace_name: pendingShift.workplace_name,
-            shift_date: pendingShift.shift_date,
-            start_time: pendingShift.start_time,
-            end_time: pendingShift.end_time,
-            hourly_rate: pendingShift.hourly_rate ?? 0,
-            break_duration: pendingShift.break_duration ?? 0,
-            created_at: "",
-            updated_at: "",
-          })
-        }
-      }
-
-      // Continue validation dynamically from the next shift (currIdx + 1)
-      await continueBatchValidation(
-        currIdx + 1,
-        batchNormalizedShifts,
-        nextAcceptedIndices,
-        nextSimulatedPool,
-        nextDbDeletions,
-        nextDbUpdates
-      )
       return
     }
 
@@ -836,11 +354,13 @@ export default function HomePage() {
           setShifts((prev) => prev.map((s) => (s.id === conflictingShift.id ? updated : s)))
         }
       } else {
-        if (isValidDbUuid(conflictingShift.id)) {
-          await deleteShift(conflictingShift.id)
+        const targets = conflictingShifts.length > 0 ? conflictingShifts : [conflictingShift]
+        const targetIds = targets.map((s) => s.id).filter(isValidDbUuid)
+        if (targetIds.length > 0) {
+          await Promise.all(targetIds.map((id) => deleteShift(id)))
         }
         const created = await createShift(pendingShift)
-        setShifts((prev) => [created, ...prev.filter((s) => s.id !== conflictingShift.id)])
+        setShifts((prev) => [created, ...prev.filter((s) => !targetIds.includes(s.id))])
       }
 
       setConflictModalOpen(false)
@@ -848,7 +368,6 @@ export default function HomePage() {
       setConflictingShift(null)
       setConflictingShifts([])
       setConflictType(null)
-      setIsConflictIntraBatch(false)
       closeModal()
     } catch (err) {
       console.error("Failed to replace shift:", err)
@@ -858,33 +377,12 @@ export default function HomePage() {
   }
 
   const handleConflictSecondaryAction = () => {
-    // If in batch mode, focus the offending row in the accordion and reset the cascade
-    if (batchCurrentProcessingIndex !== null) {
-      setFocusedAccordionIndex(batchCurrentProcessingIndex)
-      setConflictModalOpen(false)
-      setBatchNormalizedShifts([])
-      setBatchCurrentProcessingIndex(null)
-      setBatchAcceptedIndices(new Set())
-      setBatchSimulatedPool([])
-      setBatchDbShiftIdsToDelete([])
-      setBatchDbShiftsToUpdate([])
-      setBatchClusterShifts([])
-      setBatchClusterIndices([])
-      setPendingShift(null)
-      setConflictingShift(null)
-      setConflictingShifts([])
-      setConflictType(null)
-      setIsConflictIntraBatch(false)
-      return
-    }
-
-    // Manual/Template/Edit mode: dismiss alert immediately while keeping the underlying form open with all user inputs intact
+    // Dismiss alert immediately while keeping the underlying form open with all user inputs intact
     setConflictModalOpen(false)
     setPendingShift(null)
     setConflictingShift(null)
     setConflictingShifts([])
     setConflictType(null)
-    setIsConflictIntraBatch(false)
     setEditConflictTargetShiftId(null)
   }
 
@@ -908,7 +406,6 @@ export default function HomePage() {
     const conflictResult = detectShiftConflict(data, shifts, selectedShift.id)
 
     if (conflictResult.hasConflict && conflictResult.conflictingShift && conflictResult.conflictType) {
-      setBatchCurrentProcessingIndex(null)
       setEditConflictTargetShiftId(selectedShift.id)
       setPendingShift(data)
       setConflictingShift(conflictResult.conflictingShift)
@@ -918,7 +415,6 @@ export default function HomePage() {
           : [conflictResult.conflictingShift]
       )
       setConflictType(conflictResult.conflictType)
-      setIsConflictIntraBatch(conflictResult.isIntraBatch)
       setConflictModalOpen(true)
       return
     }
@@ -1037,7 +533,7 @@ export default function HomePage() {
   })
 
   const calendarMonthYearLabel = currentDate.toLocaleDateString("en-US", {
-    month: "long",
+    month: "short",
     year: "numeric",
   })
 
@@ -1295,6 +791,41 @@ export default function HomePage() {
     </SettingsCard>
   )
 
+  const renderListMonthNav = (className?: string) => (
+    <div className={cn("flex items-center gap-0.5", className)}>
+      <motion.button
+        type="button"
+        whileTap={{ scale: 0.85 }}
+        onClick={prevMonth}
+        className="inline-flex size-10 items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/10 text-foreground cursor-pointer"
+        aria-label="Previous month"
+      >
+        <ChevronLeft className="size-5 text-muted-foreground stroke-[2.25]" />
+      </motion.button>
+
+      <motion.button
+        type="button"
+        whileTap={{ scale: 0.96 }}
+        onClick={() => setMonthYearPickerOpen(true)}
+        className="inline-flex items-center gap-1 px-1.5 py-1 rounded-full text-sm font-semibold text-foreground hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer select-none"
+        aria-label="Select month and year"
+      >
+        <span>{calendarMonthYearLabel}</span>
+        <ChevronDown className="size-3.5 text-muted-foreground" />
+      </motion.button>
+
+      <motion.button
+        type="button"
+        whileTap={{ scale: 0.85 }}
+        onClick={nextMonth}
+        className="inline-flex size-10 items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/10 text-foreground cursor-pointer"
+        aria-label="Next month"
+      >
+        <ChevronRight className="size-5 text-muted-foreground stroke-[2.25]" />
+      </motion.button>
+    </div>
+  )
+
   return (
     <>
       <div className="flex flex-1 flex-col p-4 pt-6 sm:pt-8 w-full max-w-md mx-auto relative">
@@ -1361,33 +892,35 @@ export default function HomePage() {
                 transition={{ type: "spring", stiffness: 400, damping: 30 }}
                 className="flex items-center justify-between w-full gap-4"
               >
-                <Tabs
-                  id="home-view-mode-tabs"
-                  value={viewMode}
-                  onValueChange={setViewMode}
-                  variant="pill"
+                <Dock
+                  size={38}
+                  role="tablist"
+                  aria-label="View mode"
+                  className="h-12 p-1 gap-1 bg-card/80 backdrop-blur-xl shadow-sm"
+                  onScrubIndexChange={setViewModeScrubIndex}
+                  onScrubCommit={(index) => {
+                    setViewMode(index === 0 ? "list" : "calendar")
+                  }}
                 >
-                  <TabsList className="bg-card/80 backdrop-blur-xl border border-border p-1 rounded-full h-12 flex items-center gap-1 shadow-sm">
-                    <TabsTrigger
-                      value="list"
-                      aria-label="List view"
-                      className="h-full aspect-square rounded-full flex items-center justify-center"
-                      buttonClassName="px-0"
-                      indicatorClassName="bg-black/10 dark:bg-white/10"
-                    >
-                      <List className="size-5" />
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="calendar"
-                      aria-label="Calendar view"
-                      className="h-full aspect-square rounded-full flex items-center justify-center"
-                      buttonClassName="px-0"
-                      indicatorClassName="bg-black/10 dark:bg-white/10"
-                    >
-                      <CalendarIcon className="size-5" />
-                    </TabsTrigger>
-                  </TabsList>
-                </Tabs>
+                  <DockItem
+                    role="tab"
+                    active={viewModeScrubIndex !== null ? viewModeScrubIndex === 0 : viewMode === "list"}
+                    aria-selected={viewMode === "list"}
+                    aria-label="List view"
+                    onClick={() => setViewMode("list")}
+                  >
+                    <List className="size-5" />
+                  </DockItem>
+                  <DockItem
+                    role="tab"
+                    active={viewModeScrubIndex !== null ? viewModeScrubIndex === 1 : viewMode === "calendar"}
+                    aria-selected={viewMode === "calendar"}
+                    aria-label="Calendar view"
+                    onClick={() => setViewMode("calendar")}
+                  >
+                    <CalendarIcon className="size-5" />
+                  </DockItem>
+                </Dock>
 
                 <motion.button
                   type="button"
@@ -1411,102 +944,65 @@ export default function HomePage() {
         ) : viewMode === "list" ? (
           /* ── List View with Hero Section & Weekly Grouped Activity ── */
           <div className="flex flex-col flex-1">
-            {/* Hero Section: Total Earned */}
-            <div className="flex flex-col items-center justify-center text-center gap-1 my-4 mb-6">
-              <span className="text-[13px] font-medium text-muted-foreground">
-                Total earned
-              </span>
-              <div className="text-4xl font-bold text-foreground tabular-nums my-0.5">
-                <AnimatedNumber
-                  value={totalMonthlyEarned}
-                  format={(n) => formatCurrency(n)}
-                />
-              </div>
-
-              {/* Month-over-Month Performance Delta Tag */}
-              {monthDelta && (
-                <div
-                  className={cn(
-                    "flex items-center gap-0.5 text-xs font-semibold tabular-nums leading-none mt-0.5 mb-1",
-                    monthDelta.isPositive ? "text-emerald-500" : "text-rose-500"
-                  )}
-                >
-                  <span>{monthDelta.formattedAmount}</span>
-                  <span>{monthDelta.isPositive ? "▲" : "▼"}</span>
-                  <span>{monthDelta.formattedPercent}%</span>
-                </div>
-              )}
-
-              {/* Month Navigation Directly Below Total Earned */}
-              <div className="flex items-center gap-0.5 mt-1">
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.85 }}
-                  onClick={prevMonth}
-                  className="inline-flex size-10 items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/10 text-foreground cursor-pointer"
-                  aria-label="Previous month"
-                >
-                  <ChevronLeft className="size-5 text-muted-foreground stroke-[2.25]" />
-                </motion.button>
-
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.96 }}
-                  onClick={() => setMonthYearPickerOpen(true)}
-                  className="inline-flex items-center gap-1 px-1.5 py-1 rounded-full text-sm font-semibold text-foreground hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer select-none"
-                  aria-label="Select month and year"
-                >
-                  <span>{calendarMonthYearLabel}</span>
-                  <ChevronDown className="size-3.5 text-muted-foreground" />
-                </motion.button>
-
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.85 }}
-                  onClick={nextMonth}
-                  className="inline-flex size-10 items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/10 text-foreground cursor-pointer"
-                  aria-label="Next month"
-                >
-                  <ChevronRight className="size-5 text-muted-foreground stroke-[2.25]" />
-                </motion.button>
-              </div>
-            </div>
-
             {!hasMonthlyShifts ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-10 my-auto select-none">
+              <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-10 select-none">
                 <div className="flex flex-col gap-1.5 max-w-xs">
                   <h3 className="text-[19px] font-semibold text-foreground tracking-tight">
                     No shifts in {listMonthLabel}
                   </h3>
                   <p className="text-sm text-muted-foreground leading-relaxed">
-                    Nothing logged for this month yet.
+                    Nothing added for this month yet.
                   </p>
                 </div>
 
-                <motion.div whileTap={{ scale: 0.94 }} className="mt-6">
-                  <button
-                    type="button"
-                    onClick={openCreate}
-                    className="inline-flex items-center justify-center h-12 px-6 rounded-full border border-border bg-card/80 backdrop-blur-xl text-[15px] font-medium text-foreground hover:bg-card/90 transition-colors shadow-sm cursor-pointer"
-                  >
-                    Add Shift
-                  </button>
-                </motion.div>
+                {renderListMonthNav("mt-4")}
               </div>
             ) : (
-              <div className="flex flex-col gap-6">
-                {groupedWeeklyShifts.map((group) => (
-                  <div key={group.weekKey} className="flex flex-col gap-2">
-                    {/* Weekly Subheader: Range */}
-                    <div className="px-3 flex items-center justify-between">
-                      <span className="text-[11px] font-medium tracking-wider text-muted-foreground">
-                        {group.label}
-                      </span>
-                    </div>
-                    {renderShiftList(group.shifts)}
+              <>
+                {/* Hero Section: Total Earned */}
+                <div className="flex flex-col items-center justify-center text-center gap-1 my-4 mb-6">
+                  <span className="text-[13px] font-medium text-muted-foreground">
+                    Total earned
+                  </span>
+                  <div className="text-4xl font-bold text-foreground tabular-nums my-0.5">
+                    <AnimatedNumber
+                      value={totalMonthlyEarned}
+                      format={(n) => formatCurrency(n)}
+                    />
                   </div>
-                ))}
-              </div>
+
+                  {/* Month-over-Month Performance Delta Tag */}
+                  {monthDelta && (
+                    <div
+                      className={cn(
+                        "flex items-center gap-0.5 text-xs font-semibold tabular-nums leading-none mt-0.5 mb-1",
+                        monthDelta.isPositive ? "text-emerald-500" : "text-rose-500"
+                      )}
+                    >
+                      <span>{monthDelta.formattedAmount}</span>
+                      <span>{monthDelta.isPositive ? "▲" : "▼"}</span>
+                      <span>{monthDelta.formattedPercent}%</span>
+                    </div>
+                  )}
+
+                  {/* Month Navigation Directly Below Total Earned */}
+                  {renderListMonthNav("mt-1")}
+                </div>
+
+                <div className="flex flex-col gap-6">
+                  {groupedWeeklyShifts.map((group) => (
+                    <div key={group.weekKey} className="flex flex-col gap-2">
+                      {/* Weekly Subheader: Range */}
+                      <div className="px-3 flex items-center justify-between">
+                        <span className="text-[11px] font-medium tracking-wider text-muted-foreground">
+                          {group.label}
+                        </span>
+                      </div>
+                      {renderShiftList(group.shifts)}
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         ) : (
@@ -1674,18 +1170,6 @@ export default function HomePage() {
 
             {/* Settings Card Cluster with Pill-Shape Hover Rows */}
             <SettingsCard>
-              <SettingsRow onClick={() => setModalMode("select-smart-add")}>
-                <div className="flex items-center gap-4">
-                  <div className="grid h-7 w-7 place-items-center text-muted-foreground">
-                    <Sparkles className="size-5" />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-foreground">Smart Add</span>
-                  </div>
-                </div>
-                <ChevronRight className="size-4 text-muted-foreground transition-colors" />
-              </SettingsRow>
-
               <SettingsRow onClick={() => setModalMode("select-template")}>
                 <div className="flex items-center gap-4">
                   <div className="grid h-7 w-7 place-items-center text-muted-foreground">
@@ -1706,186 +1190,6 @@ export default function HomePage() {
                 <ChevronRight className="size-4 text-muted-foreground transition-colors" />
               </SettingsRow>
             </SettingsCard>
-          </div>
-        </CenterMorphModalContent>
-      </CenterMorphModal>
-
-      {/* ── Smart Add Selector Modal ───────────────────────── */}
-      <CenterMorphModal
-        open={modalMode === "select-smart-add"}
-        onOpenChange={(open) => !open && closeModal()}
-      >
-        <CenterMorphModalContent
-          ariaLabel="Smart Add"
-          dismissible={true}
-          className="w-full max-w-sm bg-card p-6 border-border/50"
-        >
-          <motion.button
-            type="button"
-            aria-label="Back to method selection"
-            onClick={() => setModalMode("select-method")}
-            whileTap={{ scale: 0.85, opacity: 0.7 }}
-            className="absolute left-4 top-4 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-foreground/[0.05] text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
-          >
-            <ChevronLeft className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-          </motion.button>
-
-          <div className="flex flex-col gap-5">
-            {/* Header */}
-            <div className="flex flex-col gap-2 text-center">
-              <h2 className="text-base font-semibold leading-normal text-foreground">
-                Smart Add
-              </h2>
-            </div>
-
-            {/* Smart Add Options Card */}
-            <SettingsCard>
-              <SettingsRow onClick={() => setModalMode("smart-add-paste")}>
-                <div className="flex items-center gap-4">
-                  <div className="grid h-7 w-7 place-items-center text-muted-foreground">
-                    <FileText className="size-5" />
-                  </div>
-                  <span className="text-sm font-medium text-foreground">Paste Schedule</span>
-                </div>
-                <ChevronRight className="size-4 text-muted-foreground transition-colors" />
-              </SettingsRow>
-
-              <div className="opacity-60 pointer-events-none">
-                <SettingsRow>
-                  <div className="flex items-center gap-4">
-                    <div className="grid h-7 w-7 place-items-center text-muted-foreground">
-                      <Image className="size-5" />
-                    </div>
-                    <span className="text-sm font-medium text-foreground">Upload Photo</span>
-                  </div>
-                  <span className="text-[13px] text-muted-foreground/60">Coming soon</span>
-                </SettingsRow>
-              </div>
-            </SettingsCard>
-          </div>
-        </CenterMorphModalContent>
-      </CenterMorphModal>
-
-      {/* ── Paste Schedule Modal (Smart Add Step 3) ──────────── */}
-      <CenterMorphModal
-        open={modalMode === "smart-add-paste"}
-        onOpenChange={(open) => !open && closeModal()}
-      >
-        <CenterMorphModalContent
-          ariaLabel="Paste Schedule"
-          dismissible={true}
-          className="w-full max-w-sm bg-card p-6 border-border/50"
-        >
-          <motion.button
-            type="button"
-            aria-label="Back to Smart Add selection"
-            onClick={() => setModalMode("select-smart-add")}
-            whileTap={{ scale: 0.85, opacity: 0.7 }}
-            className="absolute left-4 top-4 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-foreground/[0.05] text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
-          >
-            <ChevronLeft className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-          </motion.button>
-
-          <div className="flex flex-col gap-5">
-            {/* Header */}
-            <div className="flex flex-col gap-2 text-center">
-              <h2 className="text-base font-semibold leading-normal text-foreground">
-                Paste Schedule
-              </h2>
-            </div>
-
-            {/* Textarea Form */}
-            <Field>
-              <Textarea
-                placeholder="e.g. Mon 9am - 5pm at Cafe..."
-                value={pastedText}
-                onChange={(e) => setPastedText(e.target.value)}
-                disabled={isExtracting}
-              />
-            </Field>
-
-            {/* Footer Buttons */}
-            <div className="grid grid-cols-2 gap-3 pt-2 w-full">
-              <CenterMorphModalClose>
-                <Button type="button" variant="outline" disabled={isExtracting} className="h-11 rounded-full text-sm font-medium w-full border-border/60 cursor-pointer">
-                  Cancel
-                </Button>
-              </CenterMorphModalClose>
-              <Button
-                type="button"
-                disabled={!pastedText.trim() || isExtracting}
-                isLoading={isExtracting}
-                onClick={handleExtractShifts}
-                className="h-11 rounded-full text-sm font-medium w-full cursor-pointer"
-              >
-                {isExtracting ? "Extracting" : "Extract"}
-              </Button>
-            </div>
-          </div>
-        </CenterMorphModalContent>
-      </CenterMorphModal>
-
-      {/* ── Review Extracted Shifts Modal (Smart Add Step 4) ──── */}
-      <CenterMorphModal
-        open={modalMode === "smart-add-review"}
-        onOpenChange={(open) => !open && closeModal()}
-      >
-        <CenterMorphModalContent
-          ariaLabel="Review Extracted Shifts"
-          dismissible={true}
-          className="w-full max-w-md bg-card p-6 border-border/50"
-        >
-          <motion.button
-            type="button"
-            aria-label="Back to Paste Schedule"
-            onClick={() => setModalMode("smart-add-paste")}
-            whileTap={{ scale: 0.85, opacity: 0.7 }}
-            className="absolute left-4 top-4 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-foreground/[0.05] text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
-          >
-            <ChevronLeft className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-          </motion.button>
-
-          <div className="flex flex-col gap-5">
-            {/* Header */}
-            <div className="flex flex-col gap-2 text-center">
-              <h2 className="text-base font-semibold leading-normal text-foreground">
-                Review Shifts
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                {extractedShifts.length} shift{extractedShifts.length > 1 ? "s" : ""} extracted
-              </p>
-            </div>
-
-            {/* Accordion List */}
-            <div className="max-h-[380px] overflow-y-auto pr-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-              <ExtractedShiftAccordion
-                shifts={extractedShifts}
-                errors={extractedShiftErrors}
-                focusedIndex={focusedAccordionIndex}
-                onUpdateShift={handleUpdateExtractedShift}
-                onDeleteShift={handleDeleteExtractedShift}
-                timeFormat={preferences.time_format}
-                firstDayOfWeek={preferences.first_day_of_week}
-              />
-            </div>
-
-            {/* Footer Action Buttons */}
-            <div className="grid grid-cols-2 gap-3 pt-2 w-full">
-              <CenterMorphModalClose>
-                <Button type="button" variant="outline" disabled={isSaving} className="h-11 rounded-full text-sm font-medium w-full border-border/60 cursor-pointer">
-                  Cancel
-                </Button>
-              </CenterMorphModalClose>
-              <Button
-                type="button"
-                isLoading={isSaving}
-                disabled={isSaving || extractedShifts.length === 0}
-                onClick={handleSaveExtractedShifts}
-                className="h-11 rounded-full text-sm font-medium w-full cursor-pointer"
-              >
-                Save All ({extractedShifts.length})
-              </Button>
-            </div>
           </div>
         </CenterMorphModalContent>
       </CenterMorphModal>
@@ -2232,18 +1536,13 @@ export default function HomePage() {
             setConflictingShift(null)
             setConflictingShifts([])
             setConflictType(null)
-            setIsConflictIntraBatch(false)
-            setBatchClusterShifts([])
-            setBatchClusterIndices([])
+            setEditConflictTargetShiftId(null)
           }
         }}
         conflictType={conflictType}
         conflictingShift={conflictingShift}
         conflictingShifts={conflictingShifts}
         pendingShift={pendingShift}
-        clusterShifts={batchClusterShifts}
-        clusterBatchIndices={batchClusterIndices}
-        isIntraBatch={isConflictIntraBatch}
         timeFormat={preferences.time_format}
         defaultHourlyRate={preferences.default_hourly_rate}
         defaultBreakDuration={preferences.default_break_duration}

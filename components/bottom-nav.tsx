@@ -1,30 +1,26 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { Dock, DockItem } from "@/components/motion/dock"
-import { Home, TrendingUp, Settings, Sparkles } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { Home, ChartNoAxesColumn, Settings2 } from "lucide-react"
+
+const TABS = [
+  { name: "Home", href: "/home", icon: Home },
+  { name: "Analytics", href: "/analytics", icon: ChartNoAxesColumn },
+  { name: "Settings", href: "/settings", icon: Settings2 },
+] as const
 
 export function BottomNav() {
   const pathname = usePathname()
   const router = useRouter()
 
-  const tabs = [
-    { name: "Home", href: "/home", icon: Home },
-    { name: "Analytics", href: "/analytics", icon: TrendingUp },
-    { name: "Settings", href: "/settings", icon: Settings },
-    { name: "Agent", href: "/agent", icon: Sparkles },
-  ]
-
   const [activeHref, setActiveHref] = useState(pathname)
   const [prevPathname, setPrevPathname] = useState(pathname)
-  // Track which tab's label pill is visible (tap-triggered)
-  const [pressedHref, setPressedHref] = useState<string | null>(null)
-  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [scrubIndex, setScrubIndex] = useState<number | null>(null)
 
   useEffect(() => {
-    tabs.forEach((tab) => {
+    TABS.forEach((tab) => {
       router.prefetch(tab.href)
     })
   }, [router])
@@ -35,48 +31,57 @@ export function BottomNav() {
   }
 
   const handleTabClick = (href: string) => {
-    // Show the pill label on tap and dismiss after 1.5 s
-    if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
-    setPressedHref(href)
-    dismissTimerRef.current = setTimeout(() => setPressedHref(null), 600)
-
     if (href === activeHref) return
     setActiveHref(href)
     router.push(href)
   }
 
+  const isRouteActive = (href: string) =>
+    activeHref === href || activeHref.startsWith(`${href}/`)
+
   return (
-    <div className="fixed bottom-5 inset-x-0 flex justify-center z-50 pointer-events-none">
-      <div className="pointer-events-auto">
-        <Dock size={48}>
-          {tabs.map((tab) => {
-            const isActive = activeHref === tab.href
-            const isPressed = pressedHref === tab.href
+    <nav
+      aria-label="Primary navigation"
+      className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] inset-x-0 flex justify-center px-4 z-50 pointer-events-none"
+    >
+      <div className="pointer-events-auto w-full max-w-[304px]">
+        <Dock
+          role="tablist"
+          aria-label="Main navigation"
+          className="w-full"
+          onScrubIndexChange={setScrubIndex}
+          onScrubCommit={(index) => {
+            const tab = TABS[index]
+            if (tab) handleTabClick(tab.href)
+          }}
+        >
+          {TABS.map((tab, index) => {
+            const isActive =
+              scrubIndex !== null ? scrubIndex === index : isRouteActive(tab.href)
+
             return (
               <DockItem
                 key={tab.name}
+                role="tab"
                 active={isActive}
+                aria-selected={isRouteActive(tab.href)}
                 onClick={() => handleTabClick(tab.href)}
                 aria-label={tab.name}
-                className="group"
               >
-                <tab.icon className="size-5" />
-                {/* Label pill — tap-triggered only, instant show/hide */}
-                <span
-                  className={cn(
-                    "absolute -top-10 left-1/2 -translate-x-1/2 pointer-events-none",
-                    "rounded-full border border-border/60 bg-card/90 backdrop-blur-xl",
-                    "px-3 py-1 text-xs font-medium text-foreground shadow-lg whitespace-nowrap z-30",
-                    isPressed ? "opacity-100" : "opacity-0"
-                  )}
-                >
-                  {tab.name}
-                </span>
+                <div className="flex flex-col items-center justify-center gap-1">
+                  <tab.icon
+                    className="size-5 transition-transform duration-200"
+                    strokeWidth={isActive ? 2.1 : 1.75}
+                  />
+                  <span className="text-[10px] font-medium leading-none tracking-[-0.01em]">
+                    {tab.name}
+                  </span>
+                </div>
               </DockItem>
             )
           })}
         </Dock>
       </div>
-    </div>
+    </nav>
   )
 }

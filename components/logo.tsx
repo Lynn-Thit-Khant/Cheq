@@ -26,22 +26,12 @@ export function Logo({ size = "md", width, height, className, ...props }: LogoPr
       style={{ width: pixelSize, height: pixelSize }}
       {...props}
     >
-      {/* Light mode icon: logo-dark.svg (Dark badge used in light mode) */}
-      <Image
-        src="/logo-dark.svg"
-        alt="Cheq Logo"
-        width={pixelSize}
-        height={pixelSize}
-        className="dark:hidden block object-contain w-full h-full"
-        priority
-      />
-      {/* Dark mode icon: logo-light.svg (Light badge used in dark mode) */}
       <Image
         src="/logo-light.svg"
         alt="Cheq Logo"
         width={pixelSize}
         height={pixelSize}
-        className="hidden dark:block object-contain w-full h-full"
+        className="block object-contain w-full h-full"
         priority
       />
     </div>

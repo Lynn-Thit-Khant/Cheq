@@ -5,7 +5,6 @@ export type ShiftConflictType =
   | "pay_break_update"
   | "double_booking"
   | "time_overlap"
-  | "intra_batch_clone"
   | "multi_overlap"
 
 export interface ShiftConflictResult {
@@ -13,7 +12,6 @@ export interface ShiftConflictResult {
   conflictType: ShiftConflictType | null
   conflictingShift: Shift | null
   conflictingShifts: Shift[]
-  isIntraBatch: boolean
 }
 
 /**
@@ -75,7 +73,6 @@ export function detectShiftConflict(
       conflictType: null,
       conflictingShift: null,
       conflictingShifts: [],
-      isIntraBatch: false,
     }
   }
 
@@ -118,7 +115,7 @@ export function detectShiftConflict(
         const isSameBreak = Number(incoming.break_duration ?? 0) === Number(existing.break_duration ?? 0)
 
         if (isSameRate && isSameBreak) {
-          exactMatchType = existing.id.startsWith("temp-") ? "intra_batch_clone" : "exact_duplicate"
+          exactMatchType = "exact_duplicate"
         } else {
           exactMatchType = "pay_break_update"
         }
@@ -145,7 +142,6 @@ export function detectShiftConflict(
       conflictType: exactMatchType,
       conflictingShift: exactMatchShift,
       conflictingShifts: [exactMatchShift],
-      isIntraBatch: exactMatchShift.id.startsWith("temp-"),
     }
   }
 
@@ -156,7 +152,6 @@ export function detectShiftConflict(
       conflictType: "multi_overlap",
       conflictingShift: overlappingShifts[0],
       conflictingShifts: overlappingShifts,
-      isIntraBatch: overlappingShifts.some((s) => s.id.startsWith("temp-")),
     }
   }
 
@@ -168,7 +163,6 @@ export function detectShiftConflict(
       conflictType: "time_overlap",
       conflictingShift: single,
       conflictingShifts: [single],
-      isIntraBatch: single.id.startsWith("temp-"),
     }
   }
 
@@ -177,7 +171,6 @@ export function detectShiftConflict(
     conflictType: null,
     conflictingShift: null,
     conflictingShifts: [],
-    isIntraBatch: false,
   }
 }
 

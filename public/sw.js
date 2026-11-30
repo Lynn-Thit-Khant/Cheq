@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'cheq-v1'
+const CACHE_VERSION = 'cheq-v2'
 const OFFLINE_URL = '/offline'
 
 // ---------------------------------------------------------------------------
@@ -42,8 +42,10 @@ self.addEventListener('fetch', (event) => {
       caches.match(event.request).then((cached) =>
         cached ||
         fetch(event.request).then((response) => {
-          const clone = response.clone()
-          caches.open(CACHE_VERSION).then((cache) => cache.put(event.request, clone))
+          if (response.ok) {
+            const clone = response.clone()
+            caches.open(CACHE_VERSION).then((cache) => cache.put(event.request, clone))
+          }
           return response
         })
       )
@@ -57,8 +59,10 @@ self.addEventListener('fetch', (event) => {
       caches.match(event.request).then((cached) =>
         cached ||
         fetch(event.request).then((response) => {
-          const clone = response.clone()
-          caches.open(CACHE_VERSION).then((cache) => cache.put(event.request, clone))
+          if (response.ok) {
+            const clone = response.clone()
+            caches.open(CACHE_VERSION).then((cache) => cache.put(event.request, clone))
+          }
           return response
         })
       )
@@ -69,7 +73,7 @@ self.addEventListener('fetch', (event) => {
   // Network-first for navigation requests — offline fallback if network fails
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request).catch(() => caches.match(OFFLINE_URL))
+      fetch(event.request).catch(async () => (await caches.match(OFFLINE_URL)) || Response.error())
     )
     return
   }
