@@ -42,9 +42,9 @@ export function BottomNav() {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] inset-x-0 flex justify-center px-4 z-50 pointer-events-none"
+      className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] inset-x-0 flex justify-center px-5 z-50 pointer-events-none"
     >
-      <div className="pointer-events-auto w-full max-w-[304px]">
+      <div className="pointer-events-auto w-full max-w-[356px]">
         <Dock
           role="tablist"
           aria-label="Main navigation"
@@ -68,9 +68,9 @@ export function BottomNav() {
                 onClick={() => handleTabClick(tab.href)}
                 aria-label={tab.name}
               >
-                <div className="flex flex-col items-center justify-center gap-1">
+                <div className="flex flex-col items-center justify-center gap-0.5">
                   <tab.icon
-                    className="size-5 transition-transform duration-200"
+                    className="size-6 transition-transform duration-200"
                     strokeWidth={isActive ? 2.1 : 1.75}
                   />
                   <span className="text-[10px] font-medium leading-none tracking-[-0.01em]">

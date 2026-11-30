@@ -151,8 +151,8 @@ export function Dock({
         onPointerUp={(e) => finishPointer(e, true)}
         onPointerCancel={(e) => finishPointer(e, false)}
         className={cn(
-          "relative inline-flex items-center rounded-full border border-border bg-card shadow-lg p-1.5 select-none touch-none",
-          size ? "h-auto gap-1.5" : "h-[62px] gap-1",
+          "relative inline-flex items-center rounded-full border border-border bg-card shadow-lg select-none touch-none",
+          size ? "h-auto gap-1.5 p-1.5" : "h-[62px] gap-1 p-1",
           className,
         )}
       >
