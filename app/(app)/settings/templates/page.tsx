@@ -526,16 +526,23 @@ export default function TemplatesPage() {
                 </div>
               </div>
 
-              {/* Actions: Delete + Edit (Right-Aligned) */}
-              <div className="mt-1 flex justify-end gap-3">
+              {/* Actions: Delete + Edit (Full-Width Side-by-Side) */}
+              <div className="grid grid-cols-2 gap-3 pt-2 w-full">
                 <Button
+                  type="button"
                   variant="destructive"
                   onClick={() => setSingleDeleteConfirmOpen(true)}
                   disabled={isDeleting}
+                  className="h-11 rounded-full text-sm font-medium w-full cursor-pointer"
                 >
                   Delete
                 </Button>
-                <Button onClick={openEdit} disabled={isDeleting}>
+                <Button
+                  type="button"
+                  onClick={openEdit}
+                  disabled={isDeleting}
+                  className="h-11 rounded-full text-sm font-medium w-full cursor-pointer"
+                >
                   Edit
                 </Button>
               </div>
