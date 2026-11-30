@@ -53,6 +53,7 @@ export interface ExtractedShiftErrors {
 interface ExtractedShiftAccordionProps {
   shifts: ExtractedShift[]
   errors?: Record<number, ExtractedShiftErrors>
+  focusedIndex?: number | null
   onUpdateShift: (index: number, updated: ExtractedShift) => void
   onDeleteShift: (index: number) => void
   timeFormat?: "12h" | "24h"
@@ -62,6 +63,7 @@ interface ExtractedShiftAccordionProps {
 export function ExtractedShiftAccordion({
   shifts,
   errors = {},
+  focusedIndex = null,
   onUpdateShift,
   onDeleteShift,
   timeFormat = "12h",
@@ -70,6 +72,13 @@ export function ExtractedShiftAccordion({
   // Track open accordion item index (single item open at a time)
   const [openIndex, setOpenIndex] = useState<number | null>(0)
   const prevErrorsRef = useRef(errors)
+
+  // Auto-expand and focus when focusedIndex is passed from conflict recovery
+  useEffect(() => {
+    if (focusedIndex !== null && focusedIndex !== undefined) {
+      setOpenIndex(focusedIndex)
+    }
+  }, [focusedIndex])
 
   // Auto-expand first errored item ONLY when new validation errors are submitted (not while typing)
   useEffect(() => {

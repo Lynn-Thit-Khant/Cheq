@@ -28,7 +28,7 @@ import { getTemplates, createTemplate } from "@/app/(app)/settings/templates/act
 import { getShifts, createShift, updateShift, deleteShift, bulkCreateShifts } from "@/app/(app)/home/actions"
 import { extractShiftsFromText, type ExtractedShift } from "./ai-actions"
 import { ExtractedShiftAccordion, type ExtractedShiftErrors } from "@/components/extracted-shift-accordion"
-import { detectShiftConflict, type ShiftConflictType } from "@/lib/shift-conflict-utils"
+import { detectShiftConflict, getShiftTimeInterval, type ShiftConflictType } from "@/lib/shift-conflict-utils"
 import { ShiftConflictModal } from "@/components/shift-conflict-modal"
 import { cn } from "@/lib/utils"
 import {
@@ -210,23 +210,21 @@ export default function HomePage() {
   const [conflictModalOpen, setConflictModalOpen] = useState(false)
   const [conflictType, setConflictType] = useState<ShiftConflictType | null>(null)
   const [conflictingShift, setConflictingShift] = useState<Shift | null>(null)
+  const [conflictingShifts, setConflictingShifts] = useState<Shift[]>([])
+  const [isConflictIntraBatch, setIsConflictIntraBatch] = useState(false)
   const [pendingShift, setPendingShift] = useState<ShiftFormValues | null>(null)
   const [editConflictTargetShiftId, setEditConflictTargetShiftId] = useState<string | null>(null)
-  const [batchConflictQueue, setBatchConflictQueue] = useState<
-    Array<{
-      extractedShift: ShiftFormValues
-      conflictType: ShiftConflictType
-      conflictingShift: Shift
-    }>
-  >([])
-  const [batchQueueIndex, setBatchQueueIndex] = useState(0)
-  const [batchResolutions, setBatchResolutions] = useState<
-    Array<{
-      shiftToSave: ShiftFormValues | null
-      shiftToDeleteId: string | null
-    }>
-  >([])
-  const [batchNonConflictingShifts, setBatchNonConflictingShifts] = useState<ShiftFormValues[]>([])
+  const [focusedAccordionIndex, setFocusedAccordionIndex] = useState<number | null>(null)
+
+  // Dynamic cascade batch processing state
+  const [batchNormalizedShifts, setBatchNormalizedShifts] = useState<ShiftFormValues[]>([])
+  const [batchCurrentProcessingIndex, setBatchCurrentProcessingIndex] = useState<number | null>(null)
+  const [batchAcceptedIndices, setBatchAcceptedIndices] = useState<Set<number>>(new Set())
+  const [batchSimulatedPool, setBatchSimulatedPool] = useState<Shift[]>([])
+  const [batchDbShiftIdsToDelete, setBatchDbShiftIdsToDelete] = useState<string[]>([])
+  const [batchDbShiftsToUpdate, setBatchDbShiftsToUpdate] = useState<Array<{ id: string; data: ShiftFormValues }>>([])
+  const [batchClusterShifts, setBatchClusterShifts] = useState<ShiftFormValues[]>([])
+  const [batchClusterIndices, setBatchClusterIndices] = useState<number[]>([])
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isLongPressRef = useRef(false)
 
@@ -341,6 +339,207 @@ export default function HomePage() {
     })
   }
 
+  // Helper to verify if an ID is a valid database UUID
+  const isValidDbUuid = (id: string | null | undefined): id is string => {
+    return typeof id === "string" && id.length >= 20 && !id.startsWith("temp-")
+  }
+
+  // Dynamic cascade batch validation: processes from fromIndex against active simulation pool
+  const continueBatchValidation = async (
+    fromIndex: number,
+    currentNormalized: ShiftFormValues[],
+    currentAcceptedIndices: Set<number>,
+    currentSimulatedPool: Shift[],
+    currentDbDeletions: string[],
+    currentDbUpdates: Array<{ id: string; data: ShiftFormValues }>
+  ) => {
+    let i = fromIndex
+    while (i < currentNormalized.length) {
+      const current = currentNormalized[i]
+      const conflictResult = detectShiftConflict(current, currentSimulatedPool)
+
+      // Check if there are multiple intra-batch shifts on the same date that mutually collide
+      const sameDateIndices: number[] = [i]
+      for (let j = i + 1; j < currentNormalized.length; j++) {
+        if (currentNormalized[j].shift_date === current.shift_date) {
+          const jInterval = getShiftTimeInterval(
+            currentNormalized[j].shift_date,
+            currentNormalized[j].start_time,
+            currentNormalized[j].end_time
+          )
+          const hasOverlapWithCluster = sameDateIndices.some((k) => {
+            const kInterval = getShiftTimeInterval(
+              currentNormalized[k].shift_date,
+              currentNormalized[k].start_time,
+              currentNormalized[k].end_time
+            )
+            return (
+              Math.max(jInterval.startEpoch, kInterval.startEpoch) <
+              Math.min(jInterval.endEpoch, kInterval.endEpoch)
+            )
+          })
+          if (hasOverlapWithCluster) {
+            sameDateIndices.push(j)
+          }
+        }
+      }
+
+      // If this date has multiple mutually overlapping shifts in the batch:
+      if (sameDateIndices.length > 1) {
+        const clusterShiftsList = sameDateIndices.map((idx) => currentNormalized[idx])
+
+        setBatchNormalizedShifts(currentNormalized)
+        setBatchCurrentProcessingIndex(i)
+        setBatchAcceptedIndices(currentAcceptedIndices)
+        setBatchSimulatedPool(currentSimulatedPool)
+        setBatchDbShiftIdsToDelete(currentDbDeletions)
+        setBatchDbShiftsToUpdate(currentDbUpdates)
+        setBatchClusterShifts(clusterShiftsList)
+        setBatchClusterIndices(sameDateIndices)
+
+        setPendingShift(current)
+        setConflictingShift({
+          id: `temp-${sameDateIndices[0]}`,
+          user_id: "",
+          workplace_name: clusterShiftsList[0].workplace_name,
+          shift_date: clusterShiftsList[0].shift_date,
+          start_time: clusterShiftsList[0].start_time,
+          end_time: clusterShiftsList[0].end_time,
+          hourly_rate: clusterShiftsList[0].hourly_rate ?? 0,
+          break_duration: clusterShiftsList[0].break_duration ?? 0,
+          created_at: "",
+          updated_at: "",
+        })
+        setConflictingShifts(
+          conflictResult.conflictingShifts.length > 0
+            ? conflictResult.conflictingShifts
+            : [conflictResult.conflictingShift || ({} as Shift)]
+        )
+        setConflictType(clusterShiftsList.length > 2 ? "multi_overlap" : (conflictResult.conflictType || "time_overlap"))
+        setIsConflictIntraBatch(true)
+        setConflictModalOpen(true)
+        setIsSaving(false)
+        return
+      }
+
+      // Single shift collision against simulatedPool or DB
+      if (conflictResult.hasConflict && conflictResult.conflictingShift && conflictResult.conflictType) {
+        setBatchNormalizedShifts(currentNormalized)
+        setBatchCurrentProcessingIndex(i)
+        setBatchAcceptedIndices(currentAcceptedIndices)
+        setBatchSimulatedPool(currentSimulatedPool)
+        setBatchDbShiftIdsToDelete(currentDbDeletions)
+        setBatchDbShiftsToUpdate(currentDbUpdates)
+        setBatchClusterShifts([])
+        setBatchClusterIndices([])
+
+        setPendingShift(current)
+        setConflictingShift(conflictResult.conflictingShift)
+        setConflictingShifts(
+          conflictResult.conflictingShifts.length > 0
+            ? conflictResult.conflictingShifts
+            : [conflictResult.conflictingShift]
+        )
+        setConflictType(conflictResult.conflictType)
+        setIsConflictIntraBatch(conflictResult.isIntraBatch)
+        setConflictModalOpen(true)
+        setIsSaving(false)
+        return
+      }
+
+      // No conflict: accept this shift into active simulation pool
+      currentAcceptedIndices.add(i)
+      currentSimulatedPool.push({
+        id: `temp-${i}`,
+        user_id: "",
+        workplace_name: current.workplace_name,
+        shift_date: current.shift_date,
+        start_time: current.start_time,
+        end_time: current.end_time,
+        hourly_rate: current.hourly_rate ?? 0,
+        break_duration: current.break_duration ?? 0,
+        created_at: "",
+        updated_at: "",
+      })
+      i++
+    }
+
+    // All shifts processed with zero remaining conflicts -> Atomic Batch Commit!
+    setIsSaving(true)
+    try {
+      const shiftsToCreate: ShiftFormValues[] = Array.from(currentAcceptedIndices).map(
+        (idx) => ({
+          workplace_name: currentNormalized[idx].workplace_name.trim(),
+          shift_date: currentNormalized[idx].shift_date,
+          start_time: currentNormalized[idx].start_time,
+          end_time: currentNormalized[idx].end_time,
+          hourly_rate: currentNormalized[idx].hourly_rate ?? preferences.default_hourly_rate ?? 0,
+          break_duration: currentNormalized[idx].break_duration ?? preferences.default_break_duration ?? 0,
+        })
+      )
+
+      // Deduplicate shiftsToCreate via composite key (E8)
+      const deduplicated: ShiftFormValues[] = []
+      const seenKeys = new Set<string>()
+      for (const s of shiftsToCreate) {
+        const key = `${s.shift_date}_${s.start_time}_${s.end_time}_${s.workplace_name.trim().toLowerCase()}`
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key)
+          deduplicated.push(s)
+        }
+      }
+
+      // Execute deletions
+      if (currentDbDeletions.length > 0) {
+        await Promise.all(currentDbDeletions.map((id) => deleteShift(id)))
+      }
+
+      // Execute updates
+      let updatedShiftsList: Shift[] = []
+      if (currentDbUpdates.length > 0) {
+        updatedShiftsList = await Promise.all(
+          currentDbUpdates.map((u) => updateShift(u.id, u.data))
+        )
+      }
+
+      // Execute creations
+      let createdShiftsList: Shift[] = []
+      if (deduplicated.length > 0) {
+        createdShiftsList = await bulkCreateShifts(deduplicated)
+      }
+
+      // Update local shifts state atomically
+      setShifts((prev) => {
+        let next = prev.filter((s) => !currentDbDeletions.includes(s.id))
+        for (const updated of updatedShiftsList) {
+          next = next.map((s) => (s.id === updated.id ? updated : s))
+        }
+        return [...createdShiftsList, ...next]
+      })
+
+      // Clean up and close modal
+      setConflictModalOpen(false)
+      setBatchNormalizedShifts([])
+      setBatchCurrentProcessingIndex(null)
+      setBatchAcceptedIndices(new Set())
+      setBatchSimulatedPool([])
+      setBatchDbShiftIdsToDelete([])
+      setBatchDbShiftsToUpdate([])
+      setBatchClusterShifts([])
+      setBatchClusterIndices([])
+      setPendingShift(null)
+      setConflictingShift(null)
+      setConflictingShifts([])
+      setConflictType(null)
+      setIsConflictIntraBatch(false)
+      closeModal()
+    } catch (err) {
+      console.error("Failed to commit batch shifts:", err)
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
   const handleSaveExtractedShifts = async () => {
     if (extractedShifts.length === 0) return
 
@@ -420,81 +619,33 @@ export default function HomePage() {
       break_duration: s.break_duration ?? preferences.default_break_duration ?? 0,
     }))
 
-    // Detect intra-batch and database collisions across the batch
-    const conflictItems: Array<{
-      extractedShift: ShiftFormValues
-      conflictType: ShiftConflictType
-      conflictingShift: Shift
-    }> = []
-    const nonConflicting: ShiftFormValues[] = []
-    const simulatedAccepted: Shift[] = [...shifts]
-
-    for (let i = 0; i < normalizedShifts.length; i++) {
-      const current = normalizedShifts[i]
-      const conflictResult = detectShiftConflict(current, simulatedAccepted)
-
-      if (conflictResult.hasConflict && conflictResult.conflictingShift && conflictResult.conflictType) {
-        conflictItems.push({
-          extractedShift: current,
-          conflictType: conflictResult.conflictType,
-          conflictingShift: conflictResult.conflictingShift,
-        })
-      } else {
-        nonConflicting.push(current)
-        // Add to simulated accepted so subsequent shifts in this batch check against it (Layer 3 intra-batch)
-        simulatedAccepted.push({
-          id: `temp-${i}`,
-          user_id: "",
-          workplace_name: current.workplace_name,
-          shift_date: current.shift_date,
-          start_time: current.start_time,
-          end_time: current.end_time,
-          hourly_rate: current.hourly_rate ?? 0,
-          break_duration: current.break_duration ?? 0,
-          created_at: "",
-          updated_at: "",
-        })
-      }
-    }
-
-    // If no conflicts in the batch, save all immediately
-    if (conflictItems.length === 0) {
-      setIsSaving(true)
-      try {
-        const created = await bulkCreateShifts(normalizedShifts)
-        setShifts((prev) => [...created, ...prev])
-        closeModal()
-      } catch (err) {
-        console.error("Failed to save extracted shifts:", err)
-      } finally {
-        setIsSaving(false)
-      }
-      return
-    }
-
-    // Queue conflicts to step through seamlessly
-    setBatchConflictQueue(conflictItems)
-    setBatchQueueIndex(0)
-    setBatchResolutions([])
-    setBatchNonConflictingShifts(nonConflicting)
-    setPendingShift(conflictItems[0].extractedShift)
-    setConflictingShift(conflictItems[0].conflictingShift)
-    setConflictType(conflictItems[0].conflictType)
-    setConflictModalOpen(true)
+    // Start dynamic cascade validation from index 0
+    await continueBatchValidation(
+      0,
+      normalizedShifts,
+      new Set(),
+      [...shifts],
+      [],
+      []
+    )
   }
 
   const handleCreate = async (data: ShiftFormValues) => {
     // Detect collision against existing shifts
     const conflictResult = detectShiftConflict(data, shifts)
 
-    if (conflictResult.hasConflict) {
-      setBatchConflictQueue([])
-      setBatchResolutions([])
-      setBatchNonConflictingShifts([])
+    if (conflictResult.hasConflict && conflictResult.conflictingShift && conflictResult.conflictType) {
+      setBatchCurrentProcessingIndex(null)
       setEditConflictTargetShiftId(null)
       setPendingShift(data)
       setConflictingShift(conflictResult.conflictingShift)
+      setConflictingShifts(
+        conflictResult.conflictingShifts.length > 0
+          ? conflictResult.conflictingShifts
+          : [conflictResult.conflictingShift]
+      )
       setConflictType(conflictResult.conflictType)
+      setIsConflictIntraBatch(conflictResult.isIntraBatch)
       setConflictModalOpen(true)
       return
     }
@@ -511,7 +662,7 @@ export default function HomePage() {
     }
   }
 
-  const handleConflictPrimaryAction = async () => {
+  const handleConflictPrimaryAction = async (selectedIndex?: number) => {
     if (!pendingShift) return
     setIsSaving(true)
 
@@ -527,7 +678,9 @@ export default function HomePage() {
 
       try {
         // Delete the conflicting shift and update the target shift
-        await deleteShift(conflictingShift.id)
+        if (isValidDbUuid(conflictingShift.id)) {
+          await deleteShift(conflictingShift.id)
+        }
         const updated = await updateShift(editConflictTargetShiftId, pendingShift)
         setShifts((prev) => [
           updated,
@@ -536,7 +689,9 @@ export default function HomePage() {
         setConflictModalOpen(false)
         setPendingShift(null)
         setConflictingShift(null)
+        setConflictingShifts([])
         setConflictType(null)
+        setIsConflictIntraBatch(false)
         setEditConflictTargetShiftId(null)
         closeModal()
       } catch (err) {
@@ -544,6 +699,127 @@ export default function HomePage() {
       } finally {
         setIsSaving(false)
       }
+      return
+    }
+
+    // ── Smart Add Date Cluster Multi-Shift Resolution ────────
+    if (batchClusterIndices.length > 0) {
+      const chosenRelIdx =
+        selectedIndex !== undefined && selectedIndex >= 0 && selectedIndex < batchClusterIndices.length
+          ? selectedIndex
+          : batchClusterIndices.length - 1
+      const chosenBatchIdx = batchClusterIndices[chosenRelIdx]
+      const chosenShift = batchNormalizedShifts[chosenBatchIdx]
+
+      const nextAcceptedIndices = new Set(batchAcceptedIndices)
+      const nextSimulatedPool = [...batchSimulatedPool]
+      const nextDbDeletions = [...batchDbShiftIdsToDelete]
+      const nextDbUpdates = [...batchDbShiftsToUpdate]
+
+      // Accept only the chosen shift from this cluster
+      nextAcceptedIndices.add(chosenBatchIdx)
+      nextSimulatedPool.push({
+        id: `temp-${chosenBatchIdx}`,
+        user_id: "",
+        workplace_name: chosenShift.workplace_name,
+        shift_date: chosenShift.shift_date,
+        start_time: chosenShift.start_time,
+        end_time: chosenShift.end_time,
+        hourly_rate: chosenShift.hourly_rate ?? 0,
+        break_duration: chosenShift.break_duration ?? 0,
+        created_at: "",
+        updated_at: "",
+      })
+
+      // Advance validation past all shifts in this cluster
+      const maxClusterIdx = Math.max(...batchClusterIndices)
+
+      setBatchClusterShifts([])
+      setBatchClusterIndices([])
+
+      await continueBatchValidation(
+        maxClusterIdx + 1,
+        batchNormalizedShifts,
+        nextAcceptedIndices,
+        nextSimulatedPool,
+        nextDbDeletions,
+        nextDbUpdates
+      )
+      return
+    }
+
+    // ── Smart Add (AI Batch) Dynamic Cascade Handler ─────────
+    if (batchCurrentProcessingIndex !== null && pendingShift && conflictingShift) {
+      const currIdx = batchCurrentProcessingIndex
+      const nextAcceptedIndices = new Set(batchAcceptedIndices)
+      let nextSimulatedPool = [...batchSimulatedPool]
+      const nextDbDeletions = [...batchDbShiftIdsToDelete]
+      const nextDbUpdates = [...batchDbShiftsToUpdate]
+
+      if (isConflictIntraBatch) {
+        // Intra-batch conflict: user chose Replace
+        // Remove the earlier conflicting shift from accepted set and simulated pool
+        if (conflictingShift.id.startsWith("temp-")) {
+          const earlierIdx = parseInt(conflictingShift.id.replace("temp-", ""), 10)
+          nextAcceptedIndices.delete(earlierIdx)
+          nextSimulatedPool = nextSimulatedPool.filter((s) => s.id !== conflictingShift.id)
+        }
+        // Accept the replacement shift
+        nextAcceptedIndices.add(currIdx)
+        nextSimulatedPool.push({
+          id: `temp-${currIdx}`,
+          user_id: "",
+          workplace_name: pendingShift.workplace_name,
+          shift_date: pendingShift.shift_date,
+          start_time: pendingShift.start_time,
+          end_time: pendingShift.end_time,
+          hourly_rate: pendingShift.hourly_rate ?? 0,
+          break_duration: pendingShift.break_duration ?? 0,
+          created_at: "",
+          updated_at: "",
+        })
+      } else {
+        // Database conflict:
+        if (conflictType === "exact_duplicate") {
+          // Exact DB duplicate on replace -> preserve existing DB shift, skip inserting duplicate
+        } else if (conflictType === "pay_break_update") {
+          if (isValidDbUuid(conflictingShift.id)) {
+            nextDbUpdates.push({ id: conflictingShift.id, data: pendingShift })
+          }
+        } else {
+          for (const cShift of conflictingShifts) {
+            if (isValidDbUuid(cShift.id) && !nextDbDeletions.includes(cShift.id)) {
+              nextDbDeletions.push(cShift.id)
+            }
+          }
+          nextAcceptedIndices.add(currIdx)
+          nextSimulatedPool = nextSimulatedPool.filter(
+            (s) => !conflictingShifts.some((cs) => cs.id === s.id)
+          )
+          nextSimulatedPool.push({
+            id: `temp-${currIdx}`,
+            user_id: "",
+            workplace_name: pendingShift.workplace_name,
+            shift_date: pendingShift.shift_date,
+            start_time: pendingShift.start_time,
+            end_time: pendingShift.end_time,
+            hourly_rate: pendingShift.hourly_rate ?? 0,
+            break_duration: pendingShift.break_duration ?? 0,
+            created_at: "",
+            updated_at: "",
+          })
+        }
+      }
+
+      // Continue validation dynamically from the next shift (currIdx + 1)
+      await continueBatchValidation(
+        currIdx + 1,
+        batchNormalizedShifts,
+        nextAcceptedIndices,
+        nextSimulatedPool,
+        nextDbDeletions,
+        nextDbUpdates
+      )
       return
     }
 
@@ -555,12 +831,14 @@ export default function HomePage() {
 
     try {
       if (conflictType === "pay_break_update") {
-        // Update the existing shift with the new rate and break
-        const updated = await updateShift(conflictingShift.id, pendingShift)
-        setShifts((prev) => prev.map((s) => (s.id === conflictingShift.id ? updated : s)))
+        if (isValidDbUuid(conflictingShift.id)) {
+          const updated = await updateShift(conflictingShift.id, pendingShift)
+          setShifts((prev) => prev.map((s) => (s.id === conflictingShift.id ? updated : s)))
+        }
       } else {
-        // Delete old conflicting shift and create new shift
-        await deleteShift(conflictingShift.id)
+        if (isValidDbUuid(conflictingShift.id)) {
+          await deleteShift(conflictingShift.id)
+        }
         const created = await createShift(pendingShift)
         setShifts((prev) => [created, ...prev.filter((s) => s.id !== conflictingShift.id)])
       }
@@ -568,7 +846,9 @@ export default function HomePage() {
       setConflictModalOpen(false)
       setPendingShift(null)
       setConflictingShift(null)
+      setConflictingShifts([])
       setConflictType(null)
+      setIsConflictIntraBatch(false)
       closeModal()
     } catch (err) {
       console.error("Failed to replace shift:", err)
@@ -578,11 +858,33 @@ export default function HomePage() {
   }
 
   const handleConflictSecondaryAction = () => {
-    // Dismiss conflict alert immediately while keeping the underlying form open with all user inputs intact
+    // If in batch mode, focus the offending row in the accordion and reset the cascade
+    if (batchCurrentProcessingIndex !== null) {
+      setFocusedAccordionIndex(batchCurrentProcessingIndex)
+      setConflictModalOpen(false)
+      setBatchNormalizedShifts([])
+      setBatchCurrentProcessingIndex(null)
+      setBatchAcceptedIndices(new Set())
+      setBatchSimulatedPool([])
+      setBatchDbShiftIdsToDelete([])
+      setBatchDbShiftsToUpdate([])
+      setBatchClusterShifts([])
+      setBatchClusterIndices([])
+      setPendingShift(null)
+      setConflictingShift(null)
+      setConflictingShifts([])
+      setConflictType(null)
+      setIsConflictIntraBatch(false)
+      return
+    }
+
+    // Manual/Template/Edit mode: dismiss alert immediately while keeping the underlying form open with all user inputs intact
     setConflictModalOpen(false)
     setPendingShift(null)
     setConflictingShift(null)
+    setConflictingShifts([])
     setConflictType(null)
+    setIsConflictIntraBatch(false)
     setEditConflictTargetShiftId(null)
   }
 
@@ -605,14 +907,18 @@ export default function HomePage() {
     // Detect collision against other existing shifts (excluding the shift being edited)
     const conflictResult = detectShiftConflict(data, shifts, selectedShift.id)
 
-    if (conflictResult.hasConflict) {
-      setBatchConflictQueue([])
-      setBatchResolutions([])
-      setBatchNonConflictingShifts([])
+    if (conflictResult.hasConflict && conflictResult.conflictingShift && conflictResult.conflictType) {
+      setBatchCurrentProcessingIndex(null)
       setEditConflictTargetShiftId(selectedShift.id)
       setPendingShift(data)
       setConflictingShift(conflictResult.conflictingShift)
+      setConflictingShifts(
+        conflictResult.conflictingShifts.length > 0
+          ? conflictResult.conflictingShifts
+          : [conflictResult.conflictingShift]
+      )
       setConflictType(conflictResult.conflictType)
+      setIsConflictIntraBatch(conflictResult.isIntraBatch)
       setConflictModalOpen(true)
       return
     }
@@ -1555,6 +1861,7 @@ export default function HomePage() {
               <ExtractedShiftAccordion
                 shifts={extractedShifts}
                 errors={extractedShiftErrors}
+                focusedIndex={focusedAccordionIndex}
                 onUpdateShift={handleUpdateExtractedShift}
                 onDeleteShift={handleDeleteExtractedShift}
                 timeFormat={preferences.time_format}
@@ -1923,12 +2230,20 @@ export default function HomePage() {
           if (!open) {
             setPendingShift(null)
             setConflictingShift(null)
+            setConflictingShifts([])
             setConflictType(null)
+            setIsConflictIntraBatch(false)
+            setBatchClusterShifts([])
+            setBatchClusterIndices([])
           }
         }}
         conflictType={conflictType}
         conflictingShift={conflictingShift}
+        conflictingShifts={conflictingShifts}
         pendingShift={pendingShift}
+        clusterShifts={batchClusterShifts}
+        clusterBatchIndices={batchClusterIndices}
+        isIntraBatch={isConflictIntraBatch}
         timeFormat={preferences.time_format}
         defaultHourlyRate={preferences.default_hourly_rate}
         defaultBreakDuration={preferences.default_break_duration}
