@@ -42,9 +42,9 @@ export function BottomNav() {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] inset-x-0 flex justify-center px-5 z-50 pointer-events-none"
+      className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] inset-x-0 flex justify-center px-4 z-50 pointer-events-none"
     >
-      <div className="pointer-events-auto w-full max-w-[356px]">
+      <div className="pointer-events-auto w-full max-w-[304px]">
         <Dock
           role="tablist"
           aria-label="Main navigation"
